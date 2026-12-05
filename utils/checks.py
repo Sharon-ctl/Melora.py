@@ -1,6 +1,7 @@
 """Reusable command checks. They raise BotUserError subclasses with clear messages."""
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -9,10 +10,13 @@ import discord
 from discord import app_commands
 
 from config import Config
-from utils.errors import DJRequired, NotInGuild, NotInVoice, OwnerOnly
+from utils import messages
+from utils.errors import BotUserError, DJRequired, NotInGuild, NotInVoice, OwnerOnly
 
 if TYPE_CHECKING:
     from main import MusicBot
+
+log = logging.getLogger(__name__)
 
 
 def guild_member(interaction: discord.Interaction) -> discord.Member:
@@ -70,6 +74,25 @@ def owner_only() -> Callable[[Any], Any]:
     async def predicate(interaction: discord.Interaction) -> bool:
         if interaction.user.id != interaction.client.cfg.owner_id:  # type: ignore[attr-defined]
             raise OwnerOnly()
+        return True
+
+    return app_commands.check(predicate)
+
+
+def music_channel_only() -> Callable[[Any], Any]:
+    """Slash command check enforcing the server's restricted music channel."""
+
+    async def predicate(interaction: discord.Interaction) -> bool:
+        storage = getattr(interaction.client, "storage", None)
+        if interaction.guild_id is None or storage is None:
+            return True
+        try:
+            settings = await storage.get_guild_settings(interaction.guild_id)
+        except Exception as exc:
+            log.warning("guild=%s failed checking channel restriction: %s", interaction.guild_id, type(exc).__name__)
+            return True
+        if settings.restrict_channel_id and interaction.channel_id != settings.restrict_channel_id:
+            raise BotUserError(messages.channel_restricted(settings.restrict_channel_id))
         return True
 
     return app_commands.check(predicate)

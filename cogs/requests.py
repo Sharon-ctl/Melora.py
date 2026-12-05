@@ -12,7 +12,7 @@ from discord.ext import commands
 
 from core.queue import QueueItem, extract_user_avatar_url
 from core.storage import StorageError, StoredTrack
-from utils.checks import guild_member, require_dj, user_voice_channel
+from utils.checks import guild_member, music_channel_only, require_dj, user_voice_channel
 from utils.components_v2 import PaginatedPage, PaginatedView, reply_card
 from utils.errors import BotUserError, StageUnsupported, WrongChannel
 from utils.interaction import reply, safe_defer
@@ -47,6 +47,7 @@ class Requests(commands.Cog):
     @requests_group.command(name="add", description="Submit a song for a DJ to approve")
     @app_commands.describe(query="A song title or link")
     @app_commands.guild_only()
+    @music_channel_only()
     async def request_add(self, interaction: discord.Interaction, query: app_commands.Range[str, 1, 300]) -> None:
         channel = user_voice_channel(interaction)
         if isinstance(channel, discord.StageChannel):
@@ -95,6 +96,7 @@ class Requests(commands.Cog):
 
     @requests_group.command(name="list", description="Review pending track requests")
     @app_commands.guild_only()
+    @music_channel_only()
     async def request_list(self, interaction: discord.Interaction) -> None:
         if not await safe_defer(interaction, ephemeral=True):
             return
@@ -137,6 +139,7 @@ class Requests(commands.Cog):
     @requests_group.command(name="approve", description="Approve a request and add it to playback")
     @app_commands.describe(request_id="ID shown by /requests list")
     @app_commands.guild_only()
+    @music_channel_only()
     async def request_approve(
         self, interaction: discord.Interaction, request_id: app_commands.Range[int, 1, 2_147_483_647]
     ) -> None:
@@ -205,6 +208,7 @@ class Requests(commands.Cog):
     @requests_group.command(name="reject", description="Decline a pending track request")
     @app_commands.describe(request_id="ID shown by /requests list")
     @app_commands.guild_only()
+    @music_channel_only()
     async def request_reject(
         self, interaction: discord.Interaction, request_id: app_commands.Range[int, 1, 2_147_483_647]
     ) -> None:

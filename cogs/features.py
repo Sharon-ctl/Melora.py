@@ -20,7 +20,7 @@ from discord.ext import commands
 from core.queue import QueueItem, extract_user_avatar_url
 from core.spotify import parse_spotify_url
 from core.storage import StorageError, StoredTrack
-from utils.checks import check_bot_channel_permissions, guild_member, require_dj, user_voice_channel
+from utils.checks import check_bot_channel_permissions, guild_member, music_channel_only, require_dj, user_voice_channel
 from utils.components_v2 import BaseCardView, PaginatedPage, PaginatedView, TextDisplay, create_card_container, reply_card
 from utils.errors import BotUserError, StageUnsupported, WrongChannel
 from utils.interaction import reply, safe_defer
@@ -333,6 +333,7 @@ class Features(commands.Cog):
         ]
     )
     @app_commands.guild_only()
+    @music_channel_only()
     async def playrandom(self, interaction: discord.Interaction, source: str = "history", continuous: bool = True) -> None:
         member, channel = self._voice(interaction)
         await safe_defer(interaction)
@@ -528,11 +529,13 @@ class Features(commands.Cog):
 
     @mewsic.command(name="play", description="Queue tracks from a Mewsic JSON file")
     @app_commands.guild_only()
+    @music_channel_only()
     async def mewsic_play(self, interaction: discord.Interaction, file: discord.Attachment) -> None:
         await self._import(interaction, file, True)
 
     @app_commands.command(name="karaoke", description="Show timed lyrics for the current track")
     @app_commands.guild_only()
+    @music_channel_only()
     async def karaoke(self, interaction: discord.Interaction) -> None:
         member, _ = self._voice(interaction)
         guild_id = interaction.guild_id or 0

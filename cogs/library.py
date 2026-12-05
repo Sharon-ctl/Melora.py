@@ -14,10 +14,10 @@ from discord.ext import commands
 
 from core.queue import QueueItem, extract_user_avatar_url
 from core.spotify import parse_spotify_url
-from core.storage import StorageError, StoredTrack
+from core.storage import StorageError, StorageUnavailable, StoredTrack
 from utils import messages
 from utils.cache import TTLCache
-from utils.checks import check_bot_channel_permissions, user_voice_channel
+from utils.checks import check_bot_channel_permissions, music_channel_only, user_voice_channel
 from utils.components_v2 import PaginatedPage, PaginatedView, reply_card
 from utils.errors import BotUserError, NothingPlaying, StageUnsupported, WrongChannel
 from utils.interaction import reply, safe_defer
@@ -182,6 +182,7 @@ class Library(commands.Cog):
     @favorites_group.command(name="play", description="Queue and play your favorite tracks")
     @app_commands.describe(shuffle="Shuffle favorites before queuing")
     @app_commands.guild_only()
+    @music_channel_only()
     async def favorites_play(self, interaction: discord.Interaction, shuffle: bool = False) -> None:
         member, channel = await self._resolve_voice(interaction)
         if not await safe_defer(interaction):
@@ -293,7 +294,14 @@ class Library(commands.Cog):
         if member.id == interaction.user.id or member.bot:
             await reply(interaction, "Choose another human user.", ephemeral=True)
             return
-        await self.bot.storage.share_playlist(interaction.user.id, name, member.id)
+        try:
+            await self.bot.storage.share_playlist(interaction.user.id, name, member.id)
+        except StorageUnavailable:
+            await reply(interaction, messages.storage_unavailable(), ephemeral=True)
+            return
+        except StorageError as exc:
+            await reply(interaction, str(exc), ephemeral=True)
+            return
         await reply(
             interaction,
             f"Shared **{truncate(name)}** with {member.mention}. They can view, play, add, and remove tracks.",
@@ -303,7 +311,11 @@ class Library(commands.Cog):
     @playlist_group.command(name="unshare", description="Remove a user's playlist editing access")
     @app_commands.guild_only()
     async def playlist_unshare(self, interaction: discord.Interaction, name: str, member: discord.Member) -> None:
-        removed = await self.bot.storage.unshare_playlist(interaction.user.id, name, member.id)
+        try:
+            removed = await self.bot.storage.unshare_playlist(interaction.user.id, name, member.id)
+        except StorageError:
+            await reply(interaction, messages.storage_unavailable(), ephemeral=True)
+            return
         await reply(
             interaction,
             "Playlist access removed." if removed else "That playlist was not shared with this user.",
@@ -602,6 +614,7 @@ class Library(commands.Cog):
     @playlist_group.command(name="play", description="Queue and play an entire playlist")
     @app_commands.describe(name="Playlist name", shuffle="Shuffle playlist before queuing")
     @app_commands.guild_only()
+    @music_channel_only()
     async def playlist_play(self, interaction: discord.Interaction, name: str, shuffle: bool = False) -> None:
         member, channel = await self._resolve_voice(interaction)
         clean_name = name.strip()
