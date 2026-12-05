@@ -104,9 +104,14 @@ class QueueCommands(PlayerCog):
         await reply_card(interaction, view)
 
     @app_commands.command(name="queue-forecast", description="Estimate when a queued track will start")
-    @app_commands.describe(position="Position shown by /queue")
+    @app_commands.describe(show_everyone="Let everyone in this channel see the reply", position="Position shown by /queue")
     @app_commands.guild_only()
-    async def queue_forecast(self, interaction: discord.Interaction, position: app_commands.Range[int, 1, 1000]) -> None:
+    async def queue_forecast(
+        self,
+        interaction: discord.Interaction,
+        position: app_commands.Range[int, 1, 1000],
+        show_everyone: bool = False,
+    ) -> None:
         player = self.bot.registry.get(interaction.guild_id or 0)
         if player is None:
             raise NothingPlaying()
@@ -126,12 +131,13 @@ class QueueCommands(PlayerCog):
         await reply(
             interaction,
             f"Track **#{position}** is estimated to start in about `{format_duration(estimate)}`{suffix}.",
-            ephemeral=True,
+            ephemeral=not show_everyone,
         )
 
     @app_commands.command(name="queue-balance", description="Show how upcoming tracks are distributed by requester")
     @app_commands.guild_only()
-    async def queue_balance(self, interaction: discord.Interaction) -> None:
+    @app_commands.describe(show_everyone="Let everyone in this channel see the reply")
+    async def queue_balance(self, interaction: discord.Interaction, show_everyone: bool = False) -> None:
         player = self.bot.registry.get(interaction.guild_id or 0)
         if player is None or not player.queue:
             await reply(interaction, "There are no upcoming tracks to balance.", ephemeral=True)
@@ -167,7 +173,7 @@ class QueueCommands(PlayerCog):
             kind="queue_balance",
         )
         await view.render(1)
-        await reply_card(interaction, view, ephemeral=True)
+        await reply_card(interaction, view, ephemeral=not show_everyone)
 
     @app_commands.command(name="queue-vote", description="Vote to move an upcoming track to the front")
     @app_commands.describe(position="Track position shown by /queue")

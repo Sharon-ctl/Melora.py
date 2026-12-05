@@ -138,7 +138,8 @@ class Features(commands.Cog):
 
     @app_commands.command(name="session-recap", description="Summarize the current player's recent session")
     @app_commands.guild_only()
-    async def session_recap(self, interaction: discord.Interaction) -> None:
+    @app_commands.describe(show_everyone="Let everyone in this channel see the reply")
+    async def session_recap(self, interaction: discord.Interaction, show_everyone: bool = False) -> None:
         guild_id = interaction.guild_id or 0
         player = self.bot.registry.get(guild_id)
         if player is None:
@@ -174,7 +175,7 @@ class Features(commands.Cog):
         ]
         view = BaseCardView(timeout=90, author_id=interaction.user.id, guild_id=guild_id, kind="session_recap")
         view.add_item(create_card_container(TextDisplay("\n".join(lines))))
-        await reply_card(interaction, view, ephemeral=True)
+        await reply_card(interaction, view, ephemeral=not show_everyone)
 
     @app_commands.command(name="track-note", description="Save or view your private note for the current track")
     @app_commands.describe(note="Your private note (leave empty to view it)", clear="Remove your note for this track")
@@ -258,37 +259,47 @@ class Features(commands.Cog):
         await reply_card(interaction, view, ephemeral=True)
 
     @app_commands.command(name="last-heard", description="Find when you last listened to a track")
-    @app_commands.describe(query="Track title or artist to search in your listening history")
+    @app_commands.describe(
+        show_everyone="Let everyone in this channel see the reply",
+        query="Track title or artist to search in your listening history",
+    )
     @app_commands.guild_only()
-    async def last_heard(self, interaction: discord.Interaction, query: app_commands.Range[str, 1, 100]) -> None:
-        if not await safe_defer(interaction, ephemeral=True):
+    async def last_heard(
+        self,
+        interaction: discord.Interaction,
+        query: app_commands.Range[str, 1, 100],
+        show_everyone: bool = False,
+    ) -> None:
+        if not await safe_defer(interaction, ephemeral=not show_everyone):
             return
         history = await self.bot.storage.get_user_play_history(interaction.user.id, limit=50)
         needle = clean(query).casefold()
         match = next((entry for entry in history if needle in f"{entry.title} {entry.artist}".casefold()), None)
         if match is None:
-            await reply(interaction, "No matching track was found in your recent listening history.", ephemeral=True)
+            await reply(interaction, "No matching track was found in your recent listening history.", ephemeral=not show_everyone)
             return
         timestamp = datetime.fromtimestamp(match.played_at, tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
         safe_title = discord.utils.escape_markdown(truncate(match.title))
         safe_artist = discord.utils.escape_markdown(truncate(match.artist))
         artist = f" by **{safe_artist}**" if match.artist else ""
-        result = f"You last heard **{safe_title}**{artist} on `{timestamp}`. "
-        result += "This searches your personal history across servers."
+        who = f"<@{interaction.user.id}>" if show_everyone else "You"
+        whose = "their" if show_everyone else "your"
+        result = f"{who} last heard **{safe_title}**{artist} on `{timestamp}`. "
+        result += f"This searches {whose} personal history across servers."
         await reply(
             interaction,
             result,
-            ephemeral=True,
+            ephemeral=not show_everyone,
         )
 
-    @app_commands.command(name="compare-taste", description="Privately compare your top artists with another listener")
-    @app_commands.describe(user="The listener to compare with")
+    @app_commands.command(name="compare-taste", description="Compare your top artists with another listener")
+    @app_commands.describe(show_everyone="Let everyone in this channel see the reply", user="The listener to compare with")
     @app_commands.guild_only()
-    async def compare_taste(self, interaction: discord.Interaction, user: discord.User) -> None:
+    async def compare_taste(self, interaction: discord.Interaction, user: discord.User, show_everyone: bool = False) -> None:
         if user.id == interaction.user.id:
             await reply(interaction, "Choose another user to compare listening tastes.", ephemeral=True)
             return
-        if not await safe_defer(interaction, ephemeral=True):
+        if not await safe_defer(interaction, ephemeral=not show_everyone):
             return
         mine, theirs = await asyncio.gather(
             self.bot.storage.get_user_listening_stats(interaction.user.id),
@@ -296,16 +307,19 @@ class Features(commands.Cog):
         )
         their_artists = {artist.casefold() for artist, _ in theirs["artists"]}
         shared = [(artist, count) for artist, count in mine["artists"] if artist.casefold() in their_artists]
-        lines = ["### Taste Overlap", f"You and <@{user.id}> share **{len(shared)}** top artists.", ""]
+        who = f"<@{interaction.user.id}>" if show_everyone else "You"
+        whose = "their" if show_everyone else "your"
+        lines = ["### Taste Overlap", f"{who} and <@{user.id}> share **{len(shared)}** top artists.", ""]
         lines.extend(
-            f"- **{discord.utils.escape_mentions(discord.utils.escape_markdown(truncate(artist, 60)))}** ({count} of your plays)"
+            f"- **{discord.utils.escape_mentions(discord.utils.escape_markdown(truncate(artist, 60)))}**"
+            f" ({count} of {whose} plays)"
             for artist, count in shared[:8]
         )
         if not shared:
             lines.append("No shared top artists yet. Keep listening and check again later.")
         view = BaseCardView(timeout=90, author_id=interaction.user.id, guild_id=interaction.guild_id or 0, kind="taste_compare")
         view.add_item(create_card_container(TextDisplay("\n".join(lines))))
-        await reply_card(interaction, view, ephemeral=True)
+        await reply_card(interaction, view, ephemeral=not show_everyone)
 
     def _voice(self, interaction: discord.Interaction) -> tuple[discord.Member, discord.VoiceChannel | discord.StageChannel]:
         member = guild_member(interaction)
@@ -376,9 +390,15 @@ class Features(commands.Cog):
 
     @app_commands.command(name="profile", description="View your music library profile")
     @app_commands.guild_only()
-    async def profile(self, interaction: discord.Interaction, member: discord.Member | None = None) -> None:
+    @app_commands.describe(show_everyone="Let everyone in this channel see the reply")
+    async def profile(
+        self,
+        interaction: discord.Interaction,
+        member: discord.Member | None = None,
+        show_everyone: bool = False,
+    ) -> None:
         target = member or interaction.user
-        await safe_defer(interaction, ephemeral=True)
+        await safe_defer(interaction, ephemeral=not show_everyone)
         favorites = await self.bot.storage.get_favorites(target.id)
         playlists = await self.bot.storage.list_playlists(target.id)
         history = await self.bot.storage.get_user_play_history(target.id, limit=5)
@@ -396,15 +416,20 @@ class Features(commands.Cog):
         )
         await interaction.followup.send(
             file=discord.File(io.BytesIO(png), filename="profile.png"),
-            ephemeral=True,
+            ephemeral=not show_everyone,
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
     @app_commands.command(name="stats", description="View your personal listening statistics")
-    @app_commands.describe(user="View another user's listening stats")
-    async def stats(self, interaction: discord.Interaction, user: discord.User | None = None) -> None:
+    @app_commands.describe(show_everyone="Let everyone in this channel see the reply", user="View another user's listening stats")
+    async def stats(
+        self,
+        interaction: discord.Interaction,
+        user: discord.User | None = None,
+        show_everyone: bool = False,
+    ) -> None:
         target = user or interaction.user
-        if not await safe_defer(interaction, ephemeral=True):
+        if not await safe_defer(interaction, ephemeral=not show_everyone):
             return
         stats = await self.bot.storage.get_user_listening_stats(target.id)
         try:
@@ -422,7 +447,7 @@ class Features(commands.Cog):
         )
         await interaction.followup.send(
             file=discord.File(io.BytesIO(png), filename="stats.png"),
-            ephemeral=True,
+            ephemeral=not show_everyone,
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
