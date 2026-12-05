@@ -763,15 +763,19 @@ class Music(PlayerCog):
             return
         if not await safe_defer(interaction, ephemeral=True):
             return
-        text = f"**{clean(current.title)}**"
+        text = f"**{discord.utils.escape_markdown(clean(current.title))}**"
         if current.artist:
-            text += f" by {clean(current.artist)}"
+            text += f" by {discord.utils.escape_markdown(clean(current.artist))}"
         if current.uri:
             text += f"\n{current.uri}"
         try:
             await member.send(text, allowed_mentions=discord.AllowedMentions.none())
-        except discord.HTTPException:
+        except discord.Forbidden:
             await reply(interaction, "I couldn't DM you. Check your privacy settings.", ephemeral=True)
+            return
+        except discord.HTTPException as exc:
+            log.warning("guild=%s grab DM failed (status %s)", interaction.guild_id, exc.status)
+            await reply(interaction, "Discord couldn't send that DM. Try again in a moment.", ephemeral=True)
             return
         await reply(interaction, "Sent to your DMs.", ephemeral=True)
 
