@@ -259,7 +259,7 @@ class QueueCommands(PlayerCog):
     async def reverse(self, interaction: discord.Interaction) -> None:
         player = self._control_gate(interaction)
         await player.reverse()
-        await reply(interaction, f"Reversed {len(player.queue)} tracks.")
+        await reply(interaction, f"Reversed **{len(player.queue)} tracks**")
 
     @app_commands.command(name="loop", description="Set the loop mode")
     @app_commands.describe(mode="off, track or queue")
