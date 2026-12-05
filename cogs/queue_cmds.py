@@ -254,6 +254,13 @@ class QueueCommands(PlayerCog):
         await player.shuffle()
         await reply(interaction, messages.shuffled(len(player.queue)))
 
+    @app_commands.command(name="reverse", description="Reverse the order of the queue")
+    @app_commands.guild_only()
+    async def reverse(self, interaction: discord.Interaction) -> None:
+        player = self._control_gate(interaction)
+        await player.reverse()
+        await reply(interaction, f"Reversed {len(player.queue)} tracks.")
+
     @app_commands.command(name="loop", description="Set the loop mode")
     @app_commands.describe(mode="off, track or queue")
     @app_commands.choices(

@@ -752,6 +752,29 @@ class Music(PlayerCog):
         await player.move_card(channel_id)
         await reply(interaction, messages.nowplaying_moved(), ephemeral=True)
 
+    @app_commands.command(name="grab", description="Send the current song to your DMs")
+    @app_commands.guild_only()
+    async def grab(self, interaction: discord.Interaction) -> None:
+        member = guild_member(interaction)
+        player = self.bot.registry.get(interaction.guild_id or 0)
+        current = getattr(player, "current", None)
+        if current is None:
+            await reply(interaction, messages.nothing_playing(), ephemeral=True)
+            return
+        if not await safe_defer(interaction, ephemeral=True):
+            return
+        text = f"**{clean(current.title)}**"
+        if current.artist:
+            text += f" by {clean(current.artist)}"
+        if current.uri:
+            text += f"\n{current.uri}"
+        try:
+            await member.send(text, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            await reply(interaction, "I couldn't DM you. Check your privacy settings.", ephemeral=True)
+            return
+        await reply(interaction, "Sent to your DMs.", ephemeral=True)
+
     @app_commands.command(name="stop", description="Stop playback and clear the queue")
     @app_commands.guild_only()
     async def stop(self, interaction: discord.Interaction) -> None:
