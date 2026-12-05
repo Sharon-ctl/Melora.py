@@ -359,6 +359,7 @@ All commands are slash commands only, except mentioning the bot in chat.
 ### Playback Commands
 - `/play query`: Play a track, search, or Spotify link.
 - `/nowplaying`: Move the live Components V2 Now Playing card to current channel.
+- `/grab`: Send the current song to your DMs.
 - `/insert query [position]`: Insert track at position (default 1).
 - `/playnext query`: Put track next in queue.
 - `/playinstant query`: Play immediately, replacing current track without altering queue.
@@ -387,6 +388,7 @@ All commands are slash commands only, except mentioning the bot in chat.
 - `/remove position [count]`: Remove track(s) at position.
 - `/clear`: Clear upcoming tracks.
 - `/shuffle`: Shuffle upcoming tracks.
+- `/reverse`: Reverse the order of upcoming tracks.
 - `/loop mode`: Loop off, track, or queue.
 - `/move from to`: Move track position.
 - `/swap pos1 pos2`: Swap two track positions.

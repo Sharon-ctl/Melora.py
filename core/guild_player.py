@@ -1036,6 +1036,15 @@ class GuildPlayer:
             self._schedule_preload_next()
             self.schedule_snapshot()
 
+    async def reverse(self) -> None:
+        async with self.lock:
+            if len(self.queue) < 2:
+                raise BotUserError("There are not enough tracks to reverse.")
+            self.cancel_prefetch()
+            self.queue.reverse()
+            self._schedule_preload_next()
+            self.schedule_snapshot()
+
     async def insert(self, item: QueueItem, position: int = 1) -> int:
         async with self.lock:
             if self.destroyed:

@@ -48,6 +48,7 @@
     "remove": "Queue",
     "clear": "Queue",
     "shuffle": "Queue",
+    "reverse": "Queue",
     "loop": "Queue",
     "move": "Queue",
     "swap": "Queue",

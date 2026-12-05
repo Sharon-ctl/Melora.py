@@ -479,6 +479,9 @@ class TrackQueue:
         (rng or random).shuffle(items)
         self._items = deque(items)
 
+    def reverse(self) -> None:
+        self._items.reverse()
+
     def page(self, page: int, per_page: int = 10) -> tuple[list[tuple[int, QueueItem]], int, int]:
         """Return (entries with 1-based positions, clamped page, total pages)."""
         total = len(self._items)
