@@ -108,15 +108,17 @@ class Library(commands.Cog):
 
     @favorites_group.command(name="list", description="List your favorite tracks")
     @app_commands.guild_only()
-    async def favorites_list(self, interaction: discord.Interaction) -> None:
+    @app_commands.describe(show_everyone="Let everyone in this channel see the reply")
+    async def favorites_list(self, interaction: discord.Interaction, show_everyone: bool = False) -> None:
         user_id = interaction.user.id
+        owner = f"{messages.escape_subject(interaction.user.display_name)}'s" if show_everyone else "Your"
 
         async def favorites_provider(page_num: int) -> PaginatedPage:
             try:
                 tracks = await self.bot.storage.get_favorites(user_id)
             except StorageError:
                 return PaginatedPage(
-                    title="**Your Favorites**",
+                    title=f"**{owner} Favorites**",
                     items=[],
                     current_page=1,
                     total_pages=1,
@@ -131,9 +133,9 @@ class Library(commands.Cog):
                 for i, t in enumerate(tracks[start : start + 10])
             ]
             title = (
-                f"**Your Favorites** ({total}/{self.bot.cfg.max_favorites_per_user})"
+                f"**{owner} Favorites** ({total}/{self.bot.cfg.max_favorites_per_user})"
                 if self.bot.cfg.max_favorites_per_user > 0
-                else f"**Your Favorites** ({total})"
+                else f"**{owner} Favorites** ({total})"
             )
             return PaginatedPage(
                 title=title,
@@ -150,7 +152,7 @@ class Library(commands.Cog):
             kind="favorites",
         )
         await view.render(1)
-        await reply_card(interaction, view, ephemeral=True)
+        await reply_card(interaction, view, ephemeral=not show_everyone)
 
     @favorites_group.command(name="add", description="Add the currently playing track to your favorites")
     @app_commands.guild_only()
@@ -391,15 +393,17 @@ class Library(commands.Cog):
 
     @playlist_group.command(name="list", description="List all your playlists")
     @app_commands.guild_only()
-    async def playlist_list(self, interaction: discord.Interaction) -> None:
+    @app_commands.describe(show_everyone="Let everyone in this channel see the reply")
+    async def playlist_list(self, interaction: discord.Interaction, show_everyone: bool = False) -> None:
         user_id = interaction.user.id
+        owner = f"{messages.escape_subject(interaction.user.display_name)}'s" if show_everyone else "Your"
 
         async def playlists_provider(page_num: int) -> PaginatedPage:
             try:
                 names = await self.bot.storage.list_playlists(user_id)
             except StorageError:
                 return PaginatedPage(
-                    title="**Your Playlists**",
+                    title=f"**{owner} Playlists**",
                     items=[],
                     current_page=1,
                     total_pages=1,
@@ -411,9 +415,9 @@ class Library(commands.Cog):
             start = (page - 1) * 10
             items = [f"{start + i + 1}. **{messages.escape_subject(n)}**" for i, n in enumerate(names[start : start + 10])]
             title = (
-                f"**Your Playlists** ({total}/{self.bot.cfg.max_playlists_per_user})"
+                f"**{owner} Playlists** ({total}/{self.bot.cfg.max_playlists_per_user})"
                 if self.bot.cfg.max_playlists_per_user > 0
-                else f"**Your Playlists** ({total})"
+                else f"**{owner} Playlists** ({total})"
             )
             return PaginatedPage(
                 title=title,
@@ -430,12 +434,12 @@ class Library(commands.Cog):
             kind="playlists",
         )
         await view.render(1)
-        await reply_card(interaction, view, ephemeral=True)
+        await reply_card(interaction, view, ephemeral=not show_everyone)
 
     @playlist_group.command(name="view", description="View tracks in a playlist")
-    @app_commands.describe(name="Playlist name")
+    @app_commands.describe(show_everyone="Let everyone in this channel see the reply", name="Playlist name")
     @app_commands.guild_only()
-    async def playlist_view(self, interaction: discord.Interaction, name: str) -> None:
+    async def playlist_view(self, interaction: discord.Interaction, name: str, show_everyone: bool = False) -> None:
         user_id = interaction.user.id
         clean_name = name.strip()
 
@@ -473,7 +477,7 @@ class Library(commands.Cog):
             kind="playlist_view",
         )
         await view.render(1)
-        await reply_card(interaction, view, ephemeral=True)
+        await reply_card(interaction, view, ephemeral=not show_everyone)
 
     @playlist_view.autocomplete("name")
     async def playlist_view_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:

@@ -650,7 +650,8 @@ class Music(PlayerCog):
 
     @app_commands.command(name="lyrics", description="Show lyrics for the currently playing track")
     @app_commands.guild_only()
-    async def lyrics(self, interaction: discord.Interaction) -> None:
+    @app_commands.describe(show_everyone="Let everyone in this channel see the reply")
+    async def lyrics(self, interaction: discord.Interaction, show_everyone: bool = False) -> None:
         guild_member(interaction)
         player = self.bot.registry.get(interaction.guild_id or 0)
         current = getattr(player, "current", None)
@@ -664,7 +665,7 @@ class Music(PlayerCog):
         if node is None:
             await reply(interaction, "The audio server is currently unavailable.", ephemeral=True)
             return
-        if not await safe_defer(interaction, ephemeral=True):
+        if not await safe_defer(interaction, ephemeral=not show_everyone):
             return
 
         try:
@@ -691,7 +692,7 @@ class Music(PlayerCog):
         if not lyrics_text:
             await interaction.followup.send(
                 f"No lyrics found for **{truncate(current.title)}**.",
-                ephemeral=True,
+                ephemeral=not show_everyone,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             return
@@ -707,7 +708,7 @@ class Music(PlayerCog):
         for chunk in chunks:
             await interaction.followup.send(
                 chunk,
-                ephemeral=True,
+                ephemeral=not show_everyone,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
 

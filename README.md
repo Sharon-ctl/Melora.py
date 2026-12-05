@@ -354,6 +354,8 @@ Spotify integration operates via web scraping (using `spotifyscraper` with an ai
 
 ## Commands
 
+These replies are private by default. Add `show_everyone: True` to show one to the whole channel: `/lyrics`, `/profile`, `/stats`, `/session-recap`, `/last-heard`, `/compare-taste`, `/favorites list`, `/playlist list`, `/playlist view`, `/queue-forecast` and `/queue-balance`.
+
 All commands are slash commands only, except mentioning the bot in chat.
 
 ### Playback Commands
