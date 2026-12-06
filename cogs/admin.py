@@ -24,6 +24,7 @@ from utils.components_v2 import (
     PaginatedPage,
     PaginatedView,
     TextDisplay,
+    build_melora_intro_lines,
     create_card_container,
     reply_card,
     secondary_button,
@@ -130,12 +131,9 @@ def precompute_help_pages(
         if cat == "Overview":
             lines = [
                 "**Melora Help - Overview**",
-                "A slash-command music bot for Discord.\n",
-                "Tips:",
-                "- Select a category from the dropdown menu to browse commands.",
-                "- Autocomplete assists with queue positions, playlists, and search queries.",
-                "- Spotify track, album, and playlist links work directly in /play.",
-                "- Audio node and gateway health can be viewed anytime with /status.",
+                *build_melora_intro_lines(),
+                "",
+                "Select a category from the dropdown menu below to browse every command.",
                 "\nPage 1 of 1",
             ]
             pages_by_cat["Overview"] = ["\n".join(lines)]

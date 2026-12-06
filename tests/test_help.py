@@ -59,6 +59,13 @@ async def test_help_view_overview():
     assert len(default_opts) == 1
     assert default_opts[0].value == "Overview"
 
+    overview_text = view.pages_by_cat["Overview"][0]
+    assert "Sharon" in overview_text
+    assert "[Sharon-ctl](https://github.com/Sharon-ctl/)" in overview_text
+    assert "slash-command music bot" not in overview_text.lower()
+    assert "/play" in overview_text
+    assert "/wrapped" in overview_text
+
 
 @pytest.mark.anyio
 async def test_help_view_category_switch_and_pagination():

@@ -62,6 +62,7 @@ __all__ = (
     "PaginatedPage",
     "PaginatedView",
     "NEUTRAL_GRAY_ACCENT",
+    "build_melora_intro_lines",
     "build_mention_reply_text",
     "build_nowplaying_action_row",
     "build_nowplaying_container",
@@ -433,21 +434,35 @@ def create_info_card(title: str, text: str) -> BaseCardView:
     return view
 
 
+def build_melora_intro_lines() -> list[str]:
+    """Shared intro and feature summary for the mention reply and /help overview."""
+    return [
+        (
+            "Welcome. I am **Melora**, created by **Sharon** "
+            "[Sharon-ctl](https://github.com/Sharon-ctl/) to bring music to your ears "
+            "for whatever mood you are in."
+        ),
+        "",
+        "**What I Can Do:**",
+        "- Join your voice channel and play songs, albums, playlists, or Spotify links with `/play`.",
+        (
+            "- Search with `/search`, manage the queue, follow `/lyrics` or `/karaoke`, "
+            "and tune sound with `/filter`, `/eq`, and `/speed`."
+        ),
+        "- Save `/favorites`, share custom `/playlist` collections, submit `/requests`, and check your yearly `/wrapped` recap.",
+        (
+            "- Navigate faster with live autocomplete for searches, playlists, "
+            "and queue positions, plus `/status` and `/diagnose` anytime."
+        ),
+    ]
+
+
 def build_mention_reply_text() -> str:
     """Build the informational welcome card text for bot mention replies."""
     return "\n".join(
         [
             "**Melora**",
-            (
-                "Welcome. I am **Melora**, created by **Sharon** "
-                "[Sharon-ctl](https://github.com/Sharon-ctl/) to bring music to your ears "
-                "for whatever mood you are in."
-            ),
-            "",
-            "**Getting Started:**",
-            "- Join a voice channel and run `/play` with a song name, link, or Spotify URL.",
-            "- Shape your session with `/search`, `/queue`, `/lyrics`, `/karaoke`, and `/filter` or `/eq` presets.",
-            "- Save `/favorites`, share custom `/playlist` collections, and check your yearly `/wrapped` recap.",
+            *build_melora_intro_lines(),
             "",
             "Click **Help** below or run `/help` to browse all commands.",
         ]
