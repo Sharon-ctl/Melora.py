@@ -438,8 +438,8 @@ def build_melora_intro_lines() -> list[str]:
     """Shared intro and feature summary for the mention reply and /help overview."""
     return [
         (
-            "Welcome. I am **Melora**, created by **Sharon** "
-            "[Sharon-ctl](https://github.com/Sharon-ctl/) to bring music to your ears "
+            "Welcome. I am **Melora**, created by "
+            "**[Sharon-ctl](https://github.com/Sharon-ctl/)** to bring music to your ears "
             "for whatever mood you are in."
         ),
         "",
