@@ -281,6 +281,15 @@ def format_interaction_error(interaction: discord.Interaction, error: BaseExcept
     if isinstance(original, BotUserError):
         return original.message
 
+    # Storage errors carry user-facing text, except when storage itself is down.
+    from core.storage import StorageError, StorageUnavailable
+
+    if isinstance(original, StorageUnavailable):
+        log.warning("Storage unavailable for guild=%s: %s", interaction.guild_id, original)
+        return messages.storage_unavailable()
+    if isinstance(original, StorageError):
+        return str(original)
+
     # 5. Timeouts
     if isinstance(original, (TimeoutError, asyncio.TimeoutError)):
         return messages.took_too_long()

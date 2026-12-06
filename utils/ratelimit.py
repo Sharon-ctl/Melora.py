@@ -28,11 +28,30 @@ from utils import messages
 log = logging.getLogger(__name__)
 
 # Command category mapping
-PLAY_COMMANDS = frozenset({"play", "insert", "playnext", "playinstant", "search"})
+PLAY_COMMANDS = frozenset(
+    {
+        "play",
+        "insert",
+        "playnext",
+        "playinstant",
+        "search",
+        "playrandom",
+        "favorites play",
+        "playlist play",
+        "mewsic play",
+        "requests add",
+        "requests approve",
+    }
+)
 QUEUE_COMMANDS = frozenset({"remove", "clear", "shuffle", "move", "swap", "dedupe", "remove-mine", "remove-user", "reverse"})
 LIBRARY_COMMANDS = frozenset(
     {
         "savequeue",
+        "mewsic import",
+        "mewsic export",
+        "playlist share",
+        "playlist unshare",
+        "track-note",
         "favorites add",
         "favorites remove",
         "favorites clear",
@@ -58,6 +77,20 @@ VIEW_COMMANDS = frozenset(
         "eq list",
         "filter list",
         "nowplaying",
+        "playlist shared",
+        "lyrics",
+        "profile",
+        "stats",
+        "compare-taste",
+        "session-recap",
+        "last-heard",
+        "my-track-notes",
+        "requests list",
+        "wrapped summary",
+        "wrapped songs",
+        "wrapped artists",
+        "wrapped months",
+        "wrapped twin",
     }
 )
 
@@ -107,6 +140,7 @@ class RateLimiter:
                         "library": {"rate": 6.0, "per": 10.0},
                         "views": {"rate": 4.0, "per": 10.0},
                         "components": {"rate": 3.0, "per": 3.0},
+                        "autocomplete": {"rate": 15.0, "per": 5.0},
                         "guild": {"rate": 30.0, "per": 10.0},
                     },
                     "max_keys": 10000,
@@ -152,6 +186,8 @@ class RateLimiter:
             return 3.0, 3.0
         if bucket == "guild":
             return 30.0, 10.0
+        if bucket == "autocomplete":
+            return 15.0, 5.0
         return 5.0, 10.0
 
     def check_and_acquire(
@@ -259,8 +295,8 @@ class RateLimiter:
         """Silent rate limit check for autocomplete interactions."""
         if user_id == owner_id:
             return True, 0.0
-        # Autocomplete shares commands bucket or runs 10 per 5s
-        return self.check_and_acquire([("commands", user_id)])
+        # Separate bucket: typing must never use up the quota for running commands.
+        return self.check_and_acquire([("autocomplete", user_id)])
 
     def prune_idle(self, max_idle_seconds: float | None = None, max_idle: float | None = None) -> int:
         """Evict keys that have had no activity within the idle TTL."""

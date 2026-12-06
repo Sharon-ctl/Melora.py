@@ -217,7 +217,7 @@ class QueueCommands(PlayerCog):
             moved = await player.move_item_to_front(target)
             self._queue_vote_state.pop(guild_id, None)
             if moved:
-                await reply(interaction, f"Vote passed. **{truncate(target.title)}** is now next.")
+                await reply(interaction, f"Vote passed. **{discord.utils.escape_markdown(truncate(target.title))}** is now next.")
             else:
                 await reply(interaction, "That track left the queue before the vote passed.", ephemeral=True)
         else:

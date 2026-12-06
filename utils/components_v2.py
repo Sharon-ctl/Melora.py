@@ -797,6 +797,24 @@ class NowPlayingView(LayoutView):
         self.container = container
         return container
 
+    async def _report_failure(self, interaction: discord.Interaction, error: Exception) -> None:
+        """Tell the person who pressed a button that the action failed."""
+        from utils.errors import format_interaction_error
+
+        msg = format_interaction_error(interaction, error)
+        if msg is None:
+            return
+        try:
+            if _interaction_is_done(interaction):
+                await interaction.followup.send(msg, ephemeral=True, allowed_mentions=_NO_MENTIONS)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True, allowed_mentions=_NO_MENTIONS)
+        except Exception as exc:
+            log.debug("Failed sending nowplaying error response: %s", exc)
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception, item: Any) -> None:
+        await self._report_failure(interaction, error)
+
     async def _check_gate(self, interaction: discord.Interaction, player: Any, *, dj_required: bool = False) -> bool:
         """Verify user is in voice channel and DJ rules (Pattern B on failure)."""
         if player is None or getattr(player, "destroyed", False):
@@ -893,6 +911,7 @@ class NowPlayingView(LayoutView):
             await player.previous()
         except Exception as exc:
             log.debug("Previous button error: %s", exc)
+            await self._report_failure(interaction, exc)
 
     async def _on_pause_resume(self, interaction: discord.Interaction) -> None:
         player = self._get_player()
@@ -917,8 +936,7 @@ class NowPlayingView(LayoutView):
             await interaction.response.edit_message(view=self, allowed_mentions=_NO_MENTIONS)
         except Exception as exc:
             log.debug("Pause/Resume button error: %s", exc)
-            if not interaction.response.is_done():
-                await interaction.response.defer()
+            await self._report_failure(interaction, exc)
 
     async def _on_skip(self, interaction: discord.Interaction) -> None:
         player = self._get_player()
@@ -953,6 +971,7 @@ class NowPlayingView(LayoutView):
                 await player.skip()
             except Exception as exc:
                 log.debug("Skip button error: %s", exc)
+                await self._report_failure(interaction, exc)
         else:
             try:
                 skipped, votes, needed = await player.vote_skip(member.id, humans)
@@ -966,8 +985,7 @@ class NowPlayingView(LayoutView):
                     )
             except Exception as exc:
                 log.debug("Vote skip error: %s", exc)
-                if not interaction.response.is_done():
-                    await interaction.response.defer()
+                await self._report_failure(interaction, exc)
 
     async def _on_stop(self, interaction: discord.Interaction) -> None:
         player = self._get_player()
@@ -978,4 +996,5 @@ class NowPlayingView(LayoutView):
             await player.stop()
         except Exception as exc:
             log.debug("Stop button error: %s", exc)
+            await self._report_failure(interaction, exc)
 

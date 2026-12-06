@@ -31,6 +31,11 @@
       "per": 3.0,
       "enabled": true
     },
+    "autocomplete": {
+      "rate": 15,
+      "per": 5.0,
+      "enabled": true
+    },
     "guild": {
       "rate": 30,
       "per": 10.0,

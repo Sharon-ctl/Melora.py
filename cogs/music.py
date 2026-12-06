@@ -72,7 +72,7 @@ class SearchView(BaseCardView):
         lines = ["### Search Results", ""]
         for idx, t in enumerate(tracks, 1):
             dur = format_duration(int(getattr(t, "duration", 0) or 0))
-            lines.append(f"**{idx}.** {truncate(getattr(t, 'title', 'Unknown'), 50)} [{dur}]")
+            lines.append(f"**{idx}.** {discord.utils.escape_markdown(truncate(getattr(t, 'title', 'Unknown'), 50))} [{dur}]")
         lines.append("")
         lines.append("Click a button below to choose a track.")
 
@@ -691,14 +691,14 @@ class Music(PlayerCog):
                     ).strip()
         if not lyrics_text:
             await interaction.followup.send(
-                f"No lyrics found for **{truncate(current.title)}**.",
+                f"No lyrics found for **{discord.utils.escape_markdown(truncate(current.title))}**.",
                 ephemeral=not show_everyone,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             return
 
         lyrics_text = discord.utils.escape_mentions(lyrics_text)
-        heading = f"**Lyrics: {truncate(current.title)}**\n"
+        heading = f"**Lyrics: {discord.utils.escape_markdown(truncate(current.title))}**\n"
         first_limit = 1950 - len(heading)
         chunks = [heading + lyrics_text[:first_limit]]
         remaining = lyrics_text[first_limit:]

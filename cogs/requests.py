@@ -90,7 +90,8 @@ class Requests(commands.Cog):
             return
         await reply(
             interaction,
-            f"Request **#{request_id}** submitted: **{truncate(stored.title)}**. A DJ can review it with `/requests list`.",
+            f"Request **#{request_id}** submitted: **{discord.utils.escape_markdown(truncate(stored.title))}**. "
+            "A DJ can review it with `/requests list`.",
             ephemeral=True,
         )
 

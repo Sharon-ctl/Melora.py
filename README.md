@@ -359,6 +359,8 @@ These replies are private by default. Add `show_everyone: True` to show one to t
 All commands are slash commands only, except mentioning the bot in chat.
 
 ### Playback Commands
+- `/karaoke`: Follow timed lyrics for the current song.
+- `/playrandom`: Queue a random track from your favorites or history.
 - `/play query`: Play a track, search, or Spotify link.
 - `/nowplaying`: Move the live Components V2 Now Playing card to current channel.
 - `/grab`: Send the current song to your DMs.
@@ -401,6 +403,8 @@ All commands are slash commands only, except mentioning the bot in chat.
 - `/savequeue name`: Save current queue as a custom playlist.
 
 ### Library Commands
+- `/playlist unshare name member`: Remove someone's access to your playlist.
+- `/mewsic export`, `/mewsic import`, `/mewsic play`: Export, import or queue Mewsic JSON playlist files.
 - `/favorites list`: View your saved favorite tracks.
 - `/favorites add`: Add currently playing track to favorites.
 - `/favorites play [shuffle]`: Play your favorites list.
@@ -446,6 +450,8 @@ All commands are slash commands only, except mentioning the bot in chat.
 - `/247`: Toggle 24/7 mode to prevent idle and alone disconnects, and reconnect to its configured voice channel even when there is no saved active session.
 
 ### Filters & Equalizer Commands
+- `/speed`: Change playback speed.
+- `/eq list`: Show the equalizer presets.
 - `/eq preset name`: Apply an equalizer preset (flat, bassboost, rock, pop, electronic, classical).
 - `/eq reset`: Reset equalizer to flat.
 - `/filter add name`: Apply an audio filter effect (bassboost, nightcore, vaporwave, rotation, karaoke, tremolo, vibrato).
@@ -459,7 +465,7 @@ All commands are slash commands only, except mentioning the bot in chat.
 - `/help`: Dynamically generated command list from tree.
 - `/errors [count]`: Owner only: bounded in-memory ring buffer of recent unhandled error logs.
 - `/privacy`: Lists stored data, including pending server requests and private track notes, and explains how `/reset` removes your personal entries.
-- `/wrapped summary`, `songs`, `artists`, `months`, `twin`: Your yearly listening recap, counted from the songs you request (UTC days). Add `show_everyone: True` to share it.
+- `/wrapped summary`, `/wrapped songs`, `/wrapped artists`, `/wrapped months`, `/wrapped twin`: Your yearly listening recap, counted from the songs you request (UTC days). Add `show_everyone: True` to share it.
 - `/reset`: Delete your personal favorites, playlists, play history, listening stats, pending requests, and private track notes with secondary button confirmation.
 
 ### Bot Mention Reply
@@ -562,6 +568,7 @@ Rate limiting is **enabled by default** (`"enabled": true` in `data/rate_limits.
     "library": {"rate": 6, "per": 10.0, "enabled": true},
     "views": {"rate": 4, "per": 10.0, "enabled": true},
     "components": {"rate": 3, "per": 3.0, "enabled": true},
+    "autocomplete": {"rate": 15, "per": 5.0, "enabled": true},
     "guild": {"rate": 30, "per": 10.0, "enabled": true}
   },
   "max_keys": 10000,

@@ -188,8 +188,8 @@ class Library(commands.Cog):
             await self.bot.storage.add_favorite(interaction.user.id, stored, limit=self.bot.cfg.max_favorites_per_user)
             self._fav_cache._data.pop(interaction.user.id, None)
             await reply(interaction, messages.favorite_added(truncate(current.title)), ephemeral=True)
-        except StorageError:
-            await reply(interaction, messages.storage_unavailable(), ephemeral=True)
+        except StorageError as exc:
+            await reply(interaction, _storage_message(exc), ephemeral=True)
 
     @favorites_group.command(name="play", description="Queue and play your favorite tracks")
     @app_commands.describe(shuffle="Shuffle favorites before queuing")
@@ -202,8 +202,8 @@ class Library(commands.Cog):
 
         try:
             tracks = await self.bot.storage.get_favorites(interaction.user.id)
-        except StorageError:
-            await reply(interaction, messages.storage_unavailable())
+        except StorageError as exc:
+            await reply(interaction, _storage_message(exc))
             return
 
         if not tracks:
@@ -248,8 +248,8 @@ class Library(commands.Cog):
                 await reply(interaction, messages.favorite_position_removed(position), ephemeral=True)
             else:
                 await reply(interaction, messages.favorite_not_found(position), ephemeral=True)
-        except StorageError:
-            await reply(interaction, messages.storage_unavailable(), ephemeral=True)
+        except StorageError as exc:
+            await reply(interaction, _storage_message(exc), ephemeral=True)
 
     @favorites_remove.autocomplete("position")
     async def favorites_remove_autocomplete(
@@ -294,8 +294,8 @@ class Library(commands.Cog):
             await self.bot.storage.clear_favorites(interaction.user.id)
             self._fav_cache._data.pop(interaction.user.id, None)
             await reply(interaction, messages.favorites_cleared(), ephemeral=True)
-        except StorageError:
-            await reply(interaction, messages.storage_unavailable(), ephemeral=True)
+        except StorageError as exc:
+            await reply(interaction, _storage_message(exc), ephemeral=True)
 
     # ------------------------------------------------------------- playlists
     playlist_group = app_commands.Group(name="playlist", description="Manage personal playlists")
@@ -365,8 +365,8 @@ class Library(commands.Cog):
     async def playlist_unshare(self, interaction: discord.Interaction, name: str, member: discord.Member) -> None:
         try:
             removed = await self.bot.storage.unshare_playlist(interaction.user.id, name, member.id)
-        except StorageError:
-            await reply(interaction, messages.storage_unavailable(), ephemeral=True)
+        except StorageError as exc:
+            await reply(interaction, _storage_message(exc), ephemeral=True)
             return
         await reply(
             interaction,
@@ -387,8 +387,8 @@ class Library(commands.Cog):
             await self.bot.storage.create_playlist(interaction.user.id, clean_name, limit=self.bot.cfg.max_playlists_per_user)
             self._playlists_cache._data.pop(interaction.user.id, None)
             await reply(interaction, messages.playlist_created(clean_name), ephemeral=True)
-        except StorageError:
-            await reply(interaction, messages.storage_unavailable(), ephemeral=True)
+        except StorageError as exc:
+            await reply(interaction, _storage_message(exc), ephemeral=True)
 
     @playlist_group.command(name="delete", description="Delete a playlist")
     @app_commands.describe(name="Playlist name")
@@ -403,8 +403,8 @@ class Library(commands.Cog):
                 await reply(interaction, messages.playlist_deleted(clean_name), ephemeral=True)
             else:
                 await reply(interaction, messages.playlist_not_found(clean_name), ephemeral=True)
-        except StorageError:
-            await reply(interaction, messages.storage_unavailable(), ephemeral=True)
+        except StorageError as exc:
+            await reply(interaction, _storage_message(exc), ephemeral=True)
 
     @playlist_delete.autocomplete("name")
     async def playlist_delete_autocomplete(
@@ -432,8 +432,8 @@ class Library(commands.Cog):
                 await reply(interaction, messages.playlist_renamed(clean_old, clean_new), ephemeral=True)
             else:
                 await reply(interaction, messages.playlist_not_found(clean_old), ephemeral=True)
-        except StorageError:
-            await reply(interaction, messages.storage_unavailable(), ephemeral=True)
+        except StorageError as exc:
+            await reply(interaction, _storage_message(exc), ephemeral=True)
 
     @playlist_rename.autocomplete("old_name")
     async def playlist_rename_autocomplete(
