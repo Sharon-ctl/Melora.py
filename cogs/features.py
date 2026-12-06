@@ -19,7 +19,8 @@ from discord.ext import commands
 
 from core.queue import QueueItem, extract_user_avatar_url
 from core.spotify import parse_spotify_url
-from core.storage import StorageError, StoredTrack
+from core.storage import StorageError, StorageUnavailable, StoredTrack
+from utils import messages
 from utils.checks import check_bot_channel_permissions, guild_member, music_channel_only, require_dj, user_voice_channel
 from utils.components_v2 import BaseCardView, PaginatedPage, PaginatedView, TextDisplay, create_card_container, reply_card
 from utils.errors import BotUserError, StageUnsupported, WrongChannel
@@ -384,7 +385,7 @@ class Features(commands.Cog):
         player.set_random_play(continuous, source=source, user_id=member.id)
         suffix = " Random mode will keep playing." if continuous else " Random mode is off."
         await interaction.followup.send(
-            f"Queued random track **{truncate(stored.title)}**.{suffix}",
+            f"Queued random track **{discord.utils.escape_markdown(truncate(stored.title))}**.{suffix}",
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
@@ -495,6 +496,7 @@ class Features(commands.Cog):
             return
         voice = self._voice(interaction) if play else None
         await safe_defer(interaction, ephemeral=True)
+        unfinished: str | None = None
         try:
             name, tracks = _parse_mewsic(await file.read())
             if voice is not None:
@@ -516,9 +518,11 @@ class Features(commands.Cog):
                     )
                     for t in tracks
                 ]
-                player = await self.bot.registry.get_or_create(interaction.guild_id or 0, channel.id, interaction.channel_id or 0)
+                guild_id = interaction.guild_id or 0
+                player = await self.bot.registry.get_or_create(guild_id, channel.id, interaction.channel_id or 0)
                 result = await player.enqueue(items)
-                await interaction.followup.send(f"Queued {result.added} tracks from **{name}**.", ephemeral=True)
+                safe_name = discord.utils.escape_markdown(name)
+                await interaction.followup.send(f"Queued {result.added} tracks from **{safe_name}**.", ephemeral=True)
                 return
             created_name = name
             for suffix in range(2, 100):
@@ -531,6 +535,7 @@ class Features(commands.Cog):
                     created_name = f"{name[:70]} ({suffix})"
             else:
                 raise ValueError("Could not choose an unused playlist name.")
+            unfinished = created_name
             added = 0
             track_limit = self.bot.cfg.max_tracks_per_playlist
             import_tracks = tracks[:track_limit] if track_limit > 0 else tracks
@@ -539,14 +544,31 @@ class Features(commands.Cog):
                     interaction.user.id, created_name, track, self.bot.cfg.max_tracks_per_playlist
                 )
                 added += 1
-            await interaction.followup.send(f"Imported {added} tracks into **{created_name}**.", ephemeral=True)
-        except (ValueError, discord.HTTPException) as exc:
+            unfinished = None
+            safe_name = discord.utils.escape_markdown(created_name)
+            await interaction.followup.send(f"Imported {added} tracks into **{safe_name}**.", ephemeral=True)
+        except ValueError as exc:
             await interaction.followup.send(str(exc)[:500], ephemeral=True)
+        except StorageUnavailable:
+            await interaction.followup.send(messages.storage_unavailable(), ephemeral=True)
+        except StorageError as exc:
+            await interaction.followup.send(str(exc)[:500], ephemeral=True)
+        except BotUserError as exc:
+            await interaction.followup.send(exc.message, ephemeral=True)
+        except discord.HTTPException as exc:
+            log.warning("Mewsic import hit a Discord error (status %s)", exc.status)
+            await interaction.followup.send("Discord couldn't process that file. Try again.", ephemeral=True)
         except Exception as exc:
             log.warning("Mewsic import failed: %s", type(exc).__name__)
             await interaction.followup.send(
                 "Import failed. Check that the file is valid and your playlist storage is available.", ephemeral=True
             )
+        finally:
+            if unfinished is not None:
+                try:
+                    await self.bot.storage.delete_playlist(interaction.user.id, unfinished)
+                except StorageError as exc:
+                    log.warning("Could not remove a partly imported playlist: %s", type(exc).__name__)
 
     @mewsic.command(name="import", description="Import a Mewsic JSON file into your playlists")
     async def mewsic_import(self, interaction: discord.Interaction, file: discord.Attachment) -> None:
@@ -605,8 +627,9 @@ class Features(commands.Cog):
             if not isinstance(channel, discord.abc.Messageable):
                 await interaction.followup.send("Karaoke needs a message channel.", ephemeral=True)
                 return
+            heading = discord.utils.escape_markdown(truncate(current.title, 40))
             message = await channel.send(
-                f"**Live Karaoke - {truncate(current.title)}**\n{discord.utils.escape_mentions(timed[0][1])}",
+                f"**Live Karaoke - {heading}**\n{discord.utils.escape_mentions(timed[0][1])}",
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             karaoke_task = self.bot.supervisor.spawn(
@@ -668,7 +691,8 @@ class Features(commands.Cog):
                     node = node_manager.find_ideal_node() if node_manager else None
                     lines = await self._fetch_timed_lyrics(node, encoded) if node and encoded else []
                     if not lines:
-                        await message.edit(content=f"**Live Karaoke - {truncate(current.title)}**\nNo timed lyrics found.")
+                        safe_title = discord.utils.escape_markdown(truncate(current.title))
+                        await message.edit(content=f"**Live Karaoke - {safe_title}**\nNo timed lyrics found.")
                         await asyncio.sleep(5)
                         continue
                 position = int(getattr(player.audio, "position", 0) or 0)
@@ -680,7 +704,8 @@ class Features(commands.Cog):
                         ("**" if i == index else "") + discord.utils.escape_mentions(line) + ("**" if i == index else "")
                         for i, (_, line) in enumerate(snippets, start=max(0, index - 1))
                     )
-                    await message.edit(content=f"**Live Karaoke - {truncate(current.title)}**\n{body}")
+                    safe_title = discord.utils.escape_markdown(truncate(current.title))
+                    await message.edit(content=f"**Live Karaoke - {safe_title}**\n{body}")
                 await asyncio.sleep(5)
         except asyncio.CancelledError:
             raise

@@ -74,6 +74,7 @@ class ResetConfirmView(BaseCardView):
             return
         self.confirmed = True
         cog = self.cog
+        await interaction.response.defer()
         await self.disable_and_stop()
         storage = getattr(cog.bot, "storage", None) if cog else None
         if storage is not None:
@@ -106,6 +107,7 @@ class ResetConfirmView(BaseCardView):
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             return
+        await interaction.response.defer()
         await self.disable_and_stop()
         await interaction.followup.send(
             messages.reset_cancelled(),
