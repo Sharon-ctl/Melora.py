@@ -742,7 +742,7 @@ def nowplaying_moved() -> str:
 
 
 def mention_reply_card() -> str:
-    return "Melora music bot • `Use /help to view commands`"
+    return "Melora by Sharon • `Use /help to view commands`"
 
 
 def idle_leave(channel: str = "Voice Channel") -> str:

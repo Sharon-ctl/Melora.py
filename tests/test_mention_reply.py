@@ -186,3 +186,93 @@ async def test_reply_ping_with_explicit_mention_sends_standalone_message():
     await bot.on_message(msg)
     assert msg.channel.send.called
     assert not msg.reply.called
+
+
+@pytest.mark.anyio
+async def test_mention_reply_contains_creator_link_and_help_button():
+    from discord import ButtonStyle
+
+    from utils.components_v2 import ActionRow, Button, MentionReplyView, TextDisplay
+
+    bot = make_bot()
+    msg, _ = make_message(bot, mentions=[bot.user])
+    await bot.on_message(msg)
+
+    sent_view = msg.channel.send.call_args.kwargs.get("view")
+    assert isinstance(sent_view, MentionReplyView)
+
+    texts = [item.content for item in sent_view.walk_children() if isinstance(item, TextDisplay)]
+    combined = "\n".join(texts)
+    assert "Melora" in combined
+    assert "Sharon" in combined
+    assert "[Sharon-ctl](https://github.com/Sharon-ctl/)" in combined
+    assert "/play" in combined
+    assert "/help" in combined
+
+    buttons = [item for item in sent_view.walk_children() if isinstance(item, Button)]
+    assert len(buttons) == 1
+    help_btn = buttons[0]
+    assert help_btn.label == "Help"
+    assert help_btn.style == ButtonStyle.secondary
+    assert help_btn.custom_id == "mention_reply:help"
+    assert any(isinstance(item, ActionRow) for item in sent_view.walk_children())
+
+
+@pytest.mark.anyio
+async def test_mention_reply_help_button_opens_help_view():
+    from cogs.admin import Admin, HelpView
+    from utils.components_v2 import Button, MentionReplyView
+
+    bot = make_bot()
+    admin_cog = Admin(bot)
+    await bot.add_cog(admin_cog)
+
+    msg, _ = make_message(bot, author_id=111111, mentions=[bot.user])
+    await bot.on_message(msg)
+
+    sent_view = msg.channel.send.call_args.kwargs.get("view")
+    assert isinstance(sent_view, MentionReplyView)
+    help_btn = next(item for item in sent_view.walk_children() if isinstance(item, Button))
+
+    # Another user in the channel should also be allowed to click Help
+    clicker = SimpleNamespace(id=222222)
+    interaction = SimpleNamespace(
+        user=clicker,
+        guild_id=777777,
+        client=bot,
+        extras={},
+        response=SimpleNamespace(is_done=lambda: False, send_message=AsyncMock()),
+    )
+    assert await sent_view.interaction_check(interaction) is True
+    await help_btn.callback(interaction)
+
+    assert interaction.response.send_message.called
+    kwargs = interaction.response.send_message.call_args.kwargs
+    assert kwargs["ephemeral"] is True
+    assert isinstance(kwargs["view"], HelpView)
+    assert kwargs["view"].author_id == clicker.id
+
+
+@pytest.mark.anyio
+async def test_mention_reply_help_button_fallback_without_admin_cog():
+    from utils.components_v2 import BaseCardView, Button, MentionReplyView, TextDisplay
+
+    bot = make_bot()
+    view = MentionReplyView(bot)
+    help_btn = next(item for item in view.walk_children() if isinstance(item, Button))
+
+    interaction = SimpleNamespace(
+        user=SimpleNamespace(id=333333),
+        guild_id=777777,
+        client=bot,
+        extras={},
+        response=SimpleNamespace(is_done=lambda: False, send_message=AsyncMock()),
+    )
+    await help_btn.callback(interaction)
+
+    assert interaction.response.send_message.called
+    kwargs = interaction.response.send_message.call_args.kwargs
+    assert kwargs["ephemeral"] is True
+    assert isinstance(kwargs["view"], BaseCardView)
+    texts = [item.content for item in kwargs["view"].walk_children() if isinstance(item, TextDisplay)]
+    assert "/help" in "\n".join(texts)

@@ -32,7 +32,7 @@ from core.storage import Storage
 from logging_setup import setup_logging
 from utils import messages
 from utils.cache import CooldownTracker
-from utils.components_v2 import BaseCardView, TextDisplay, create_card_container
+from utils.components_v2 import MentionReplyView
 from utils.errors import handle_app_command_error
 from utils.ratelimit import RateLimiter, extract_qualified_command_name
 from utils.supervisor import TaskSupervisor
@@ -381,14 +381,15 @@ class MusicBot(commands.AutoShardedBot):
                 log.debug("on_message ignored: author %s on cooldown (%.1fs remaining)", message.author.id, retry_after)
                 return
 
-            text: TextDisplay[Any] = TextDisplay(messages.mention_reply_card())
-            container = create_card_container(text)
-            view = BaseCardView(timeout=60.0)
-            view.add_item(container)
-            await channel.send(
+            view = MentionReplyView(self, timeout=60.0)
+            sent_msg = await channel.send(
                 view=view,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
+            if sent_msg is not None:
+                view.message = sent_msg
+                view.channel_id = getattr(channel, "id", None)
+                view.message_id = getattr(sent_msg, "id", None)
         except Exception as exc:
             log.warning("Failed to send mention reply card: %s", exc)
 

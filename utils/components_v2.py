@@ -57,10 +57,12 @@ __all__ = (
     "TextDisplay",
     "Thumbnail",
     "BaseCardView",
+    "MentionReplyView",
     "NowPlayingView",
     "PaginatedPage",
     "PaginatedView",
     "NEUTRAL_GRAY_ACCENT",
+    "build_mention_reply_text",
     "build_nowplaying_action_row",
     "build_nowplaying_container",
     "create_card_container",
@@ -429,6 +431,72 @@ def create_info_card(title: str, text: str) -> BaseCardView:
     view = BaseCardView()
     view.add_item(container)
     return view
+
+
+def build_mention_reply_text() -> str:
+    """Build the informational welcome card text for bot mention replies."""
+    return "\n".join(
+        [
+            "**Melora**",
+            (
+                "Welcome. I am **Melora**, created by **Sharon** "
+                "([Sharon-ctl](https://github.com/Sharon-ctl/)) to bring music to your ears "
+                "for whatever mood you are in."
+            ),
+            "",
+            "**Getting Started:**",
+            "- Join a voice channel and run `/play` with a song name, link, or Spotify URL.",
+            "- Shape your session with `/search`, `/queue`, `/lyrics`, `/karaoke`, and `/filter` or `/eq` presets.",
+            "- Save `/favorites`, share custom `/playlist` collections, and check your yearly `/wrapped` recap.",
+            "",
+            "Click **Help** below or run `/help` to browse all commands.",
+        ]
+    )
+
+
+class MentionReplyView(BaseCardView):
+    """Components V2 welcome card sent when the bot is mentioned in chat."""
+
+    def __init__(self, bot: Any | None = None, *, timeout: float = 60.0) -> None:
+        super().__init__(timeout=timeout, author_id=None, kind="mention_reply")
+        self._client = bot
+        text_disp: TextDisplay[Any] = TextDisplay(build_mention_reply_text())
+        help_btn = secondary_button("Help", custom_id="mention_reply:help", callback=self._on_help)
+        row = ActionRow(help_btn)
+        container = create_card_container(text_disp, row)
+        self.add_item(container)
+
+    async def _on_help(self, interaction: discord.Interaction) -> None:
+        bot = getattr(interaction, "client", None) or self._client
+        admin_cog = bot.get_cog("Admin") if bot is not None and hasattr(bot, "get_cog") else None
+        if admin_cog is not None:
+            from cogs.admin import HelpView
+
+            is_owner = False
+            cfg = getattr(bot, "cfg", None)
+            if cfg is not None and interaction.user.id in cfg.owner_ids:
+                is_owner = True
+            elif bot is not None and hasattr(bot, "is_owner"):
+                try:
+                    is_owner = await bot.is_owner(interaction.user)
+                except Exception as exc:
+                    log.debug("is_owner check failed in mention help button: %s", exc)
+
+            allowed_cats = [c for c in admin_cog._help_categories if c != "Owner" or is_owner]
+            help_view = HelpView(
+                categories=allowed_cats,
+                descriptions=admin_cog._help_descriptions,
+                commands_by_cat=admin_cog._help_cache,
+                author_id=interaction.user.id,
+                timeout=120.0,
+                pages_by_cat=admin_cog._help_pages,
+            )
+            await help_view.render()
+            await reply_card(interaction, help_view, ephemeral=True)
+            return
+
+        fallback_view = create_info_card("Melora Help", "Run `/help` to browse all available commands.")
+        await reply_card(interaction, fallback_view, ephemeral=True)
 
 
 async def reply_card(
