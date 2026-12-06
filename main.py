@@ -49,6 +49,7 @@ EXTENSIONS = (
     "cogs.filters",
     "cogs.features",
     "cogs.requests",
+    "cogs.wrapped",
 )
 SHUTDOWN_STEP_TIMEOUT = 20.0
 SHUTDOWN_TOTAL_TIMEOUT = 90.0

@@ -15,9 +15,11 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from core.wrapped import WrappedRow
 from utils.autocomplete import UserHistoryEntry
 from utils.cache import TTLCache
 
@@ -215,6 +217,22 @@ SCHEMA_MIGRATIONS = [
     # Migration 11: Per-server auto-pause when a voice channel becomes empty.
     """
     ALTER TABLE guild_settings ADD COLUMN auto_pause INTEGER NOT NULL DEFAULT 0;
+    """,
+    # Migration 10: Daily listening totals so /wrapped can report one year at a time.
+    """
+    CREATE TABLE IF NOT EXISTS user_wrapped_days (
+        user_id INTEGER NOT NULL,
+        day TEXT NOT NULL,
+        track_key TEXT NOT NULL,
+        title TEXT NOT NULL,
+        artist TEXT NOT NULL DEFAULT '',
+        artist_key TEXT NOT NULL DEFAULT '',
+        play_count INTEGER NOT NULL DEFAULT 0,
+        listened_ms INTEGER NOT NULL DEFAULT 0,
+        first_played_at REAL NOT NULL,
+        PRIMARY KEY (user_id, day, track_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_wrapped_days_artist ON user_wrapped_days (artist_key, day);
     """,
 ]
 
@@ -790,10 +808,8 @@ class Storage:
         def _list(conn: sqlite3.Connection) -> list[str]:
             cur = conn.cursor()
             cur.execute(
-                "SELECT name FROM playlists WHERE user_id = ? "
-                "UNION SELECT p.name FROM playlists p JOIN playlist_shares s USING (playlist_id) "
-                "WHERE s.recipient_id = ? ORDER BY name COLLATE NOCASE",
-                (user_id, user_id),
+                "SELECT name FROM playlists WHERE user_id = ? ORDER BY name COLLATE NOCASE",
+                (user_id,),
             )
             return [r[0] for r in cur.fetchall()]
 
@@ -912,17 +928,47 @@ class Storage:
 
         return await self._run(_unshare, is_write=True)
 
-    async def list_shared_playlists(self, recipient_id: int) -> list[tuple[int, str]]:
-        def _list(conn: sqlite3.Connection) -> list[tuple[int, str]]:
-            cur = conn.cursor()
-            cur.execute(
-                "SELECT p.user_id, p.name FROM playlist_shares s JOIN playlists p USING (playlist_id) "
-                "WHERE s.recipient_id = ? ORDER BY p.name",
+    async def list_shared_playlists(self, recipient_id: int) -> list[tuple[int, int, str]]:
+        """Playlists shared with a user, as (playlist_id, owner_id, name)."""
+
+        def _list(conn: sqlite3.Connection) -> list[tuple[int, int, str]]:
+            rows = conn.execute(
+                "SELECT p.playlist_id, p.user_id, p.name FROM playlist_shares s JOIN playlists p USING (playlist_id) "
+                "WHERE s.recipient_id = ? ORDER BY p.name COLLATE NOCASE, p.playlist_id",
                 (recipient_id,),
-            )
-            return [(int(row[0]), str(row[1])) for row in cur.fetchall()]
+            ).fetchall()
+            return [(int(row[0]), int(row[1]), str(row[2])) for row in rows]
 
         return await self._run(_list)
+
+    async def resolve_playlist(self, user_id: int, ref: str) -> tuple[int, str]:
+        """Turn a name or "shared:<id>" into (owner_id, name) that this user may open.
+
+        The user's own playlist wins over a shared one with the same name.
+        """
+        clean_ref = ref.strip()
+
+        def _resolve(conn: sqlite3.Connection) -> tuple[int, str]:
+            own = conn.execute("SELECT 1 FROM playlists WHERE user_id = ? AND name = ?", (user_id, clean_ref)).fetchone()
+            if own:
+                return user_id, clean_ref
+            query = (
+                "SELECT p.user_id, p.name FROM playlist_shares s JOIN playlists p USING (playlist_id) "
+                "WHERE s.recipient_id = ? AND "
+            )
+            token = clean_ref.removeprefix("shared:")
+            rows = []
+            if token != clean_ref and token.isdecimal() and len(token) < 19:
+                rows = conn.execute(query + "p.playlist_id = ?", (user_id, int(token))).fetchall()
+            if not rows:
+                rows = conn.execute(query + "p.name = ?", (user_id, clean_ref)).fetchall()
+            if not rows:
+                raise StorageError("Playlist not found.")
+            if len(rows) > 1:
+                raise StorageError("Several shared playlists have that name. Pick one from the suggestions.")
+            return int(rows[0][0]), str(rows[0][1])
+
+        return await self._run(_resolve)
 
     async def get_shared_playlist_tracks(self, recipient_id: int, owner_id: int, name: str) -> list[StoredTrack]:
         def _get(conn: sqlite3.Connection) -> list[StoredTrack]:
@@ -1116,6 +1162,7 @@ class Storage:
             cur.execute("DELETE FROM playlist_shares WHERE recipient_id = ?", (user_id,))
             cur.execute("DELETE FROM user_listening_tracks WHERE user_id = ?", (user_id,))
             cur.execute("DELETE FROM user_listening_stats WHERE user_id = ?", (user_id,))
+            cur.execute("DELETE FROM user_wrapped_days WHERE user_id = ?", (user_id,))
             cur.execute("DELETE FROM user_track_notes WHERE user_id = ?", (user_id,))
 
         try:
@@ -1246,6 +1293,7 @@ class Storage:
             cur.execute("DELETE FROM user_play_history WHERE user_id = ?", (user_id,))
             cur.execute("DELETE FROM user_listening_tracks WHERE user_id = ?", (user_id,))
             cur.execute("DELETE FROM user_listening_stats WHERE user_id = ?", (user_id,))
+            cur.execute("DELETE FROM user_wrapped_days WHERE user_id = ?", (user_id,))
 
         try:
             await self._run(_del, is_write=True)
@@ -1286,8 +1334,46 @@ class Storage:
                 "ORDER BY play_count DESC, last_played_at DESC LIMIT ?)",
                 (user_id, key, user_id, limit_value),
             )
+            now = time.time()
+            today = datetime.fromtimestamp(now, tz=UTC).date()
+            cur.execute(
+                "INSERT INTO user_wrapped_days (user_id, day, track_key, title, artist, artist_key, "
+                "play_count, listened_ms, first_played_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?) "
+                "ON CONFLICT(user_id, day, track_key) DO UPDATE SET play_count = play_count + 1, "
+                "listened_ms = listened_ms + excluded.listened_ms",
+                (user_id, today.isoformat(), key, clean_title, clean_artist, clean_artist.casefold(), listened_ms, now),
+            )
+            # Keep this year and last year only.
+            cur.execute("DELETE FROM user_wrapped_days WHERE user_id = ? AND day < ?", (user_id, f"{today.year - 1}-01-01"))
 
         await self._run(_record, is_write=True)
+
+    async def get_wrapped_rows(self, user_id: int, year: int) -> list[WrappedRow]:
+        def _get(conn: sqlite3.Connection) -> list[WrappedRow]:
+            rows = conn.execute(
+                "SELECT day, title, artist, play_count, listened_ms, first_played_at FROM user_wrapped_days "
+                "WHERE user_id = ? AND day BETWEEN ? AND ?",
+                (user_id, f"{year}-01-01", f"{year}-12-31"),
+            ).fetchall()
+            return [WrappedRow(str(r[0]), str(r[1]), str(r[2]), int(r[3]), int(r[4]), float(r[5])) for r in rows]
+
+        return await self._run(_get)
+
+    async def get_wrapped_listeners(self, user_id: int, year: int, artist_keys: list[str]) -> list[tuple[int, str]]:
+        """Other users who played any of these artists in the year, as (user_id, artist_key)."""
+        if not artist_keys:
+            return []
+
+        def _get(conn: sqlite3.Connection) -> list[tuple[int, str]]:
+            marks = ",".join("?" * len(artist_keys))
+            rows = conn.execute(
+                "SELECT DISTINCT user_id, artist_key FROM user_wrapped_days "
+                f"WHERE artist_key IN ({marks}) AND day BETWEEN ? AND ? AND user_id != ?",
+                (*artist_keys, f"{year}-01-01", f"{year}-12-31", user_id),
+            ).fetchall()
+            return [(int(r[0]), str(r[1])) for r in rows]
+
+        return await self._run(_get)
 
     async def get_user_listening_stats(self, user_id: int) -> dict[str, Any]:
         def _get(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -1379,7 +1465,7 @@ class Storage:
             for row in cur.fetchall():
                 export["user_play_history"].append(dict(zip(cols, row)))
 
-            for table in ("playlist_shares", "user_listening_stats", "user_listening_tracks"):
+            for table in ("playlist_shares", "user_listening_stats", "user_listening_tracks", "user_wrapped_days"):
                 cur.execute(f"SELECT * FROM {table}")
                 cols = [d[0] for d in cur.description]
                 export[table] = [dict(zip(cols, row)) for row in cur.fetchall()]
