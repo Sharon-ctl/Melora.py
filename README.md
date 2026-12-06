@@ -1,7 +1,7 @@
 # Discord Music Bot (discord.py + lavalink.py)
 
 [![CI](https://github.com/Sharon-ctl/Melora.py/actions/workflows/ci.yml/badge.svg)](https://github.com/Sharon-ctl/Melora.py/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.0.6-blue?style=flat-square)](https://github.com/Sharon-ctl/Melora.py/tree/v0.0.6)
+[![Version](https://img.shields.io/badge/version-v0.0.7-blue?style=flat-square)](https://github.com/Sharon-ctl/Melora.py/tree/v0.0.7)
 [![Tests](https://img.shields.io/badge/tests-287%20passing-brightgreen?style=flat-square&logo=pytest&logoColor=white)](https://github.com/Sharon-ctl/Melora.py/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![discord.py](https://img.shields.io/badge/discord.py-2.7.1-5865F2?style=flat-square&logo=discord&logoColor=white)](https://pypi.org/project/discord.py/)
