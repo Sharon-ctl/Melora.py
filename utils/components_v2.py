@@ -440,7 +440,7 @@ def build_mention_reply_text() -> str:
             "**Melora**",
             (
                 "Welcome. I am **Melora**, created by **Sharon** "
-                "([Sharon-ctl](https://github.com/Sharon-ctl/)) to bring music to your ears "
+                "[Sharon-ctl](https://github.com/Sharon-ctl/) to bring music to your ears "
                 "for whatever mood you are in."
             ),
             "",
