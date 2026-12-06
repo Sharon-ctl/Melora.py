@@ -705,11 +705,19 @@ def commands_synced(count: int) -> str:
     return f"Synced **{count} commands**"
 
 
+def wrapped_empty(year: int) -> str:
+    return (
+        f"No Wrapped data for {year} yet. It counts songs you request, from the day this feature was added. "
+        "Listen to a few and check back."
+    )
+
+
 def privacy_policy() -> str:
     return (
         "Stored data • `Titles and links of requested tracks (max 50 per user across servers), "
         "pending server requests, private track notes, favorites, playlists, "
-        "playlist sharing permissions, and qualified listening totals with ranked tracks; /reset to delete your data "
+        "playlist sharing permissions, qualified listening totals with ranked tracks, "
+        "and daily listening totals for /wrapped (this year and last); /reset to delete your data "
         "and revoke playlists shared with you.`"
     )
 

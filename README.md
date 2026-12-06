@@ -410,6 +410,7 @@ All commands are slash commands only, except mentioning the bot in chat.
 - `/playlist delete name`: Delete a custom playlist.
 - `/playlist rename old new`: Rename a custom playlist.
 - `/playlist list`: List your custom playlists.
+- `/playlist shared`: List playlists shared with you. You can view, play, add to and remove from them.
 - `/playlist view name`: View tracks in a custom playlist.
 - `/playlist play name [shuffle]`: Enqueue a custom playlist.
 - `/playlist add name [query]`: Add query or current track to playlist.
@@ -458,6 +459,7 @@ All commands are slash commands only, except mentioning the bot in chat.
 - `/help`: Dynamically generated command list from tree.
 - `/errors [count]`: Owner only: bounded in-memory ring buffer of recent unhandled error logs.
 - `/privacy`: Lists stored data, including pending server requests and private track notes, and explains how `/reset` removes your personal entries.
+- `/wrapped summary`, `songs`, `artists`, `months`, `twin`: Your yearly listening recap, counted from the songs you request (UTC days). Add `show_everyone: True` to share it.
 - `/reset`: Delete your personal favorites, playlists, play history, listening stats, pending requests, and private track notes with secondary button confirmation.
 
 ### Bot Mention Reply

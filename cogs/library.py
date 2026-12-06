@@ -29,6 +29,11 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+def _storage_message(exc: StorageError) -> str:
+    """Show expected errors as written, and hide internal ones."""
+    return messages.storage_unavailable() if isinstance(exc, StorageUnavailable) else str(exc)
+
+
 class Library(commands.Cog):
     def __init__(self, bot: MusicBot) -> None:
         self.bot = bot
@@ -61,23 +66,28 @@ class Library(commands.Cog):
         self._tracks_cache.set(key, list(tracks))
         return list(tracks)
 
-    async def _playlist_name_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    async def _playlist_name_autocomplete(
+        self, interaction: discord.Interaction, current: str, *, include_shared: bool = False
+    ) -> list[app_commands.Choice[str]]:
         try:
             if not interaction.guild or not interaction.guild_id:
                 return []
             user_id = interaction.user.id if interaction.user else 0
             if not user_id:
                 return []
-            names = await self._get_user_playlists(user_id)
-            if not names:
-                return []
+            entries = [(name, name) for name in await self._get_user_playlists(user_id)]
+            if include_shared:
+                shared = await asyncio.wait_for(self.bot.storage.list_shared_playlists(user_id), timeout=2.0)
+                for playlist_id, owner_id, name in shared:
+                    owner = self.bot.get_user(owner_id)
+                    suffix = f" (shared by {owner.display_name})" if owner else " (shared with you)"
+                    entries.append((f"{name}{suffix}", f"shared:{playlist_id}"))
             typed = str(current).strip().lower()
             matches: list[app_commands.Choice[str]] = []
-            for name in names:
-                if typed and typed not in name.lower():
+            for label, value in entries:
+                if typed and typed not in label.lower():
                     continue
-                label = clean(name)[:100]
-                matches.append(app_commands.Choice(name=label, value=name))
+                matches.append(app_commands.Choice(name=clean(label)[:100], value=value))
                 if len(matches) >= 25:
                     break
             return matches
@@ -290,6 +300,46 @@ class Library(commands.Cog):
     # ------------------------------------------------------------- playlists
     playlist_group = app_commands.Group(name="playlist", description="Manage personal playlists")
 
+    @playlist_group.command(name="shared", description="List playlists other people have shared with you")
+    @app_commands.describe(show_everyone="Let everyone in this channel see the reply")
+    @app_commands.guild_only()
+    async def playlist_shared(self, interaction: discord.Interaction, show_everyone: bool = False) -> None:
+        user_id = interaction.user.id
+        who = f"{messages.escape_subject(interaction.user.display_name)}" if show_everyone else "you"
+
+        async def shared_provider(page_num: int) -> PaginatedPage:
+            title = f"**Playlists shared with {who}**"
+            try:
+                rows = await self.bot.storage.list_shared_playlists(user_id)
+            except StorageError:
+                return PaginatedPage(
+                    title=title, items=[], current_page=1, total_pages=1, empty_message=messages.storage_unavailable()
+                )
+            pages = max(1, math.ceil(len(rows) / 10))
+            page = max(1, min(page_num, pages))
+            start = (page - 1) * 10
+            items = [
+                f"{start + i + 1}. **{messages.escape_subject(name)}** • <@{owner_id}>"
+                for i, (_, owner_id, name) in enumerate(rows[start : start + 10])
+            ]
+            return PaginatedPage(
+                title=title,
+                items=items,
+                current_page=page,
+                total_pages=pages,
+                extra_header="Open one with `/playlist view` or `/playlist play`." if rows else None,
+                empty_message="No playlists have been shared yet.",
+            )
+
+        view = PaginatedView(
+            items_provider=shared_provider,
+            author_id=user_id,
+            guild_id=interaction.guild_id or 0,
+            kind="playlists_shared",
+        )
+        await view.render(1)
+        await reply_card(interaction, view, ephemeral=not show_everyone)
+
     @playlist_group.command(name="share", description="Share a playlist and let another user edit it")
     @app_commands.guild_only()
     async def playlist_share(self, interaction: discord.Interaction, name: str, member: discord.Member) -> None:
@@ -441,11 +491,17 @@ class Library(commands.Cog):
     @app_commands.guild_only()
     async def playlist_view(self, interaction: discord.Interaction, name: str, show_everyone: bool = False) -> None:
         user_id = interaction.user.id
-        clean_name = name.strip()
+        try:
+            owner_id, clean_name = await self.bot.storage.resolve_playlist(user_id, name)
+        except StorageError as exc:
+            await reply(interaction, _storage_message(exc), ephemeral=True)
+            return
 
         async def playlist_view_provider(page_num: int) -> PaginatedPage:
             try:
-                tracks = await self.bot.storage.get_playlist_tracks(user_id, clean_name)
+                # Resolve again so that unsharing also stops page buttons.
+                await self.bot.storage.resolve_playlist(user_id, name)
+                tracks = await self.bot.storage.get_playlist_tracks(owner_id, clean_name)
             except StorageError:
                 return PaginatedPage(
                     title=f"**Playlist: {messages.escape_subject(clean_name)}**",
@@ -481,7 +537,7 @@ class Library(commands.Cog):
 
     @playlist_view.autocomplete("name")
     async def playlist_view_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
-        return await self._playlist_name_autocomplete(interaction, current)
+        return await self._playlist_name_autocomplete(interaction, current, include_shared=True)
 
     @playlist_group.command(name="add", description="Add a track or current song to a playlist")
     @app_commands.describe(name="Playlist name", query="Track URL or search text (leave empty for current playing song)")
@@ -492,12 +548,12 @@ class Library(commands.Cog):
         name: str,
         query: str | None = None,
     ) -> None:
-        clean_name = name.strip()
         if not await safe_defer(interaction, ephemeral=True):
             return
 
         try:
-            existing = await self.bot.storage.get_playlist_tracks(interaction.user.id, clean_name)
+            owner_id, clean_name = await self.bot.storage.resolve_playlist(interaction.user.id, name)
+            existing = await self.bot.storage.get_playlist_tracks(owner_id, clean_name)
             if self.bot.cfg.max_tracks_per_playlist > 0 and len(existing) >= self.bot.cfg.max_tracks_per_playlist:
                 raise BotUserError(messages.playlist_tracks_limit(self.bot.cfg.max_tracks_per_playlist))
 
@@ -538,17 +594,15 @@ class Library(commands.Cog):
                         requester_id=interaction.user.id,
                     )
 
-            await self.bot.storage.add_playlist_track(
-                interaction.user.id, clean_name, stored, limit=self.bot.cfg.max_tracks_per_playlist
-            )
-            self._tracks_cache._data.pop((interaction.user.id, clean_name.lower()), None)
+            await self.bot.storage.add_playlist_track(owner_id, clean_name, stored, limit=self.bot.cfg.max_tracks_per_playlist)
+            self._tracks_cache._data.pop((owner_id, clean_name.lower()), None)
             await reply(interaction, messages.playlist_track_added(clean_name, truncate(stored.title)), ephemeral=True)
-        except StorageError:
-            await reply(interaction, messages.storage_unavailable(), ephemeral=True)
+        except StorageError as exc:
+            await reply(interaction, _storage_message(exc), ephemeral=True)
 
     @playlist_add.autocomplete("name")
     async def playlist_add_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
-        return await self._playlist_name_autocomplete(interaction, current)
+        return await self._playlist_name_autocomplete(interaction, current, include_shared=True)
 
     @playlist_group.command(name="remove", description="Remove a track from a playlist by index")
     @app_commands.describe(name="Playlist name", index="Track index from /playlist view")
@@ -559,22 +613,22 @@ class Library(commands.Cog):
         name: str,
         index: app_commands.Range[int, 1, 1000],
     ) -> None:
-        clean_name = name.strip()
         try:
-            removed = await self.bot.storage.remove_playlist_track(interaction.user.id, clean_name, index)
-            self._tracks_cache._data.pop((interaction.user.id, clean_name.lower()), None)
+            owner_id, clean_name = await self.bot.storage.resolve_playlist(interaction.user.id, name)
+            removed = await self.bot.storage.remove_playlist_track(owner_id, clean_name, index)
+            self._tracks_cache._data.pop((owner_id, clean_name.lower()), None)
             if removed:
                 await reply(interaction, messages.playlist_track_removed_index(clean_name, index), ephemeral=True)
             else:
                 await reply(interaction, messages.playlist_index_not_found(clean_name, index), ephemeral=True)
-        except StorageError:
-            await reply(interaction, messages.storage_unavailable(), ephemeral=True)
+        except StorageError as exc:
+            await reply(interaction, _storage_message(exc), ephemeral=True)
 
     @playlist_remove.autocomplete("name")
     async def playlist_remove_name_autocomplete(
         self, interaction: discord.Interaction, current: str
     ) -> list[app_commands.Choice[str]]:
-        return await self._playlist_name_autocomplete(interaction, current)
+        return await self._playlist_name_autocomplete(interaction, current, include_shared=True)
 
     @playlist_remove.autocomplete("index")
     async def playlist_remove_index_autocomplete(
@@ -589,7 +643,10 @@ class Library(commands.Cog):
             playlist_name = getattr(interaction.namespace, "name", None)
             if not playlist_name or not str(playlist_name).strip():
                 return []
-            tracks = await self._get_user_playlist_tracks(user_id, str(playlist_name).strip())
+            owner_id, name = await asyncio.wait_for(
+                self.bot.storage.resolve_playlist(user_id, str(playlist_name)), timeout=2.0
+            )
+            tracks = await self._get_user_playlist_tracks(owner_id, name)
             if not tracks:
                 return []
             typed = str(current).strip().lower()
@@ -621,14 +678,14 @@ class Library(commands.Cog):
     @music_channel_only()
     async def playlist_play(self, interaction: discord.Interaction, name: str, shuffle: bool = False) -> None:
         member, channel = await self._resolve_voice(interaction)
-        clean_name = name.strip()
         if not await safe_defer(interaction):
             return
 
         try:
-            tracks = await self.bot.storage.get_playlist_tracks(interaction.user.id, clean_name)
-        except StorageError:
-            await reply(interaction, messages.storage_unavailable())
+            owner_id, clean_name = await self.bot.storage.resolve_playlist(interaction.user.id, name)
+            tracks = await self.bot.storage.get_playlist_tracks(owner_id, clean_name)
+        except StorageError as exc:
+            await reply(interaction, _storage_message(exc))
             return
 
         if not tracks:
@@ -663,7 +720,7 @@ class Library(commands.Cog):
 
     @playlist_play.autocomplete("name")
     async def playlist_play_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
-        return await self._playlist_name_autocomplete(interaction, current)
+        return await self._playlist_name_autocomplete(interaction, current, include_shared=True)
 
 
 async def setup(bot: MusicBot) -> None:
