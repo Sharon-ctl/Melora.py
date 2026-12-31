@@ -712,7 +712,7 @@ class Music(PlayerCog):
         except Exception:
             return []
 
-    scheduled_group = app_commands.Group(name="scheduled", description="View or cancel scheduled voice join plays")
+    scheduled_group = app_commands.Group(name="scheduled", description="View, clear, or cancel scheduled voice join plays")
 
     @scheduled_group.command(name="list", description="List scheduled join-and-play entries for this server")
     @app_commands.guild_only()
@@ -743,7 +743,7 @@ class Music(PlayerCog):
                 current_page=page_num,
                 total_pages=total_pages,
                 empty_message=messages.scheduled_list_empty(),
-                extra_header="Cancel one with `/scheduled cancel`.",
+                extra_header="Clear one with `/scheduled clear`.",
             )
 
         view = PaginatedView(
@@ -754,6 +754,103 @@ class Music(PlayerCog):
         )
         await view.render(1)
         await reply_card(interaction, view, ephemeral=True)
+
+    async def _can_manage_schedule(self, member: discord.Member, guild_id: int, requester_id: int | None = None) -> bool:
+        if requester_id is not None and member.id == requester_id:
+            return True
+        if is_privileged(self.bot, member):
+            return True
+        player = self.bot.registry.get(guild_id)
+        dj_role_id = getattr(player, "dj_role_id", 0) if player else 0
+        if not dj_role_id:
+            storage = getattr(self.bot, "storage", None)
+            if storage is not None:
+                try:
+                    settings = await storage.get_guild_settings(guild_id)
+                    dj_role_id = getattr(settings, "dj_role_id", 0)
+                except Exception as exc:
+                    log.debug("guild=%s failed loading DJ role for schedule action: %s", guild_id, type(exc).__name__)
+        if not (dj_role_id or self.bot.cfg.dj_role_id):
+            return False
+        try:
+            require_dj(self.bot, self.bot.cfg, member, dj_role_id=dj_role_id, dj_only=True)
+            return True
+        except BotUserError:
+            return False
+
+    @scheduled_group.command(name="clear", description="Clear a selected scheduled join-and-play entry or all")
+    @app_commands.describe(schedule="Select an added schedule to clear, or choose all")
+    @app_commands.guild_only()
+    async def scheduled_clear(
+        self,
+        interaction: discord.Interaction,
+        schedule: app_commands.Range[str, 1, 64],
+    ) -> None:
+        member = guild_member(interaction)
+        guild_id = interaction.guild_id or 0
+        scheduler = self._get_scheduler()
+        selection = clean(schedule).lower()
+
+        if selection == "all":
+            entries = scheduler.list_guild(guild_id)
+            if not entries:
+                await reply(interaction, messages.scheduled_list_empty(), ephemeral=True)
+                return
+            if not await self._can_manage_schedule(member, guild_id):
+                await reply(interaction, messages.schedule_cancel_denied(), ephemeral=True)
+                return
+            cleared = scheduler.cancel_guild(guild_id)
+            await reply(interaction, messages.schedules_cleared(cleared), ephemeral=True)
+            return
+
+        raw_id = selection.lstrip("#").split()[0] if selection else ""
+        if not raw_id.isdecimal():
+            await reply(interaction, messages.invalid_schedule_selection(), ephemeral=True)
+            return
+        schedule_id = int(raw_id)
+        if schedule_id < 1 or schedule_id > 2_147_483_647:
+            await reply(interaction, messages.schedule_not_found(schedule_id), ephemeral=True)
+            return
+
+        target = next((e for e in scheduler.list_guild(guild_id) if e.schedule_id == schedule_id), None)
+        if target is None:
+            await reply(interaction, messages.schedule_not_found(schedule_id), ephemeral=True)
+            return
+        if not await self._can_manage_schedule(member, guild_id, target.requester_id):
+            await reply(interaction, messages.schedule_cancel_denied(), ephemeral=True)
+            return
+        removed = scheduler.cancel(guild_id, schedule_id)
+        if removed is None:
+            await reply(interaction, messages.schedule_not_found(schedule_id), ephemeral=True)
+            return
+        await reply(interaction, messages.schedule_cancelled(removed.schedule_id, removed.summary_title), ephemeral=True)
+
+    @scheduled_clear.autocomplete("schedule")
+    async def scheduled_clear_autocomplete(
+        self, interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        try:
+            guild_id = interaction.guild_id or 0
+            scheduler = getattr(self.bot, "scheduled_play", None)
+            if not guild_id or scheduler is None:
+                return []
+            entries = scheduler.list_guild(guild_id)
+            if not entries:
+                return []
+            typed = clean(current).lower()
+            choices: list[app_commands.Choice[str]] = []
+            if len(entries) > 1 and (not typed or typed in "all"):
+                choices.append(app_commands.Choice(name=f"All scheduled plays ({len(entries)})", value="all"))
+            for entry in entries:
+                label = f"#{entry.schedule_id} - {entry.summary_title} ({entry.label})"
+                if typed and typed not in str(entry.schedule_id) and typed not in label.lower():
+                    continue
+                choices.append(app_commands.Choice(name=clean(label)[:100], value=str(entry.schedule_id)))
+                if len(choices) >= 25:
+                    break
+            return choices
+        except Exception:
+            return []
 
     @scheduled_group.command(name="cancel", description="Cancel a scheduled join-and-play entry")
     @app_commands.describe(schedule_id="ID shown by /scheduled list")
@@ -770,25 +867,9 @@ class Music(PlayerCog):
         if target is None:
             await reply(interaction, messages.schedule_not_found(schedule_id), ephemeral=True)
             return
-        if member.id != target.requester_id and not is_privileged(self.bot, member):
-            player = self.bot.registry.get(guild_id)
-            dj_role_id = getattr(player, "dj_role_id", 0) if player else 0
-            if not dj_role_id:
-                storage = getattr(self.bot, "storage", None)
-                if storage is not None:
-                    try:
-                        settings = await storage.get_guild_settings(guild_id)
-                        dj_role_id = getattr(settings, "dj_role_id", 0)
-                    except Exception as exc:
-                        log.debug("guild=%s failed loading DJ role for cancel: %s", guild_id, type(exc).__name__)
-            try:
-                if dj_role_id or self.bot.cfg.dj_role_id:
-                    require_dj(self.bot, self.bot.cfg, member, dj_role_id=dj_role_id, dj_only=True)
-                else:
-                    raise BotUserError(messages.schedule_cancel_denied())
-            except BotUserError:
-                await reply(interaction, messages.schedule_cancel_denied(), ephemeral=True)
-                return
+        if not await self._can_manage_schedule(member, guild_id, target.requester_id):
+            await reply(interaction, messages.schedule_cancel_denied(), ephemeral=True)
+            return
         removed = scheduler.cancel(guild_id, schedule_id)
         if removed is None:
             await reply(interaction, messages.schedule_not_found(schedule_id), ephemeral=True)

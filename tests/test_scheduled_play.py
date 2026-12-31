@@ -438,3 +438,94 @@ def test_all_play_commands_expose_join_time_option():
     assert "join_time" in param_names(Library.playlist_play)
     assert "join_time" in param_names(Features.playrandom)
     assert "join_time" in param_names(Features.mewsic_play)
+    assert "schedule" in param_names(Music.scheduled_clear)
+
+
+def test_scheduled_clear_command_and_autocomplete():
+    async def scenario():
+        from cogs.music import Music
+
+        bot, guild, _, _, registry, _ = _make_bot_with_registry(guild_id=100, voice_channel_id=200)
+        manager = ScheduledPlayManager(bot)
+        manager.start()
+        bot.scheduled_play = manager
+        bot.storage = None
+
+        cog = Music(bot)
+        parsed = parse_join_time("1h")
+        e1 = manager.schedule(
+            guild_id=100,
+            voice_channel_id=200,
+            text_channel_id=300,
+            requester_id=111,
+            requester_avatar_url=None,
+            action="play",
+            items=[_make_item("First Song", requester_id=111)],
+            parsed_time=parsed,
+        )
+        e2 = manager.schedule(
+            guild_id=100,
+            voice_channel_id=200,
+            text_channel_id=300,
+            requester_id=222,
+            requester_avatar_url=None,
+            action="play",
+            items=[_make_item("Second Song", requester_id=222)],
+            parsed_time=parsed,
+        )
+
+        def make_interaction(user_id: int, *, is_admin: bool = False):
+            inter = MagicMock()
+            inter.guild_id = 100
+            inter.channel_id = 300
+            inter.guild = guild
+            member = MagicMock(spec=discord.Member)
+            member.id = user_id
+            member.guild_permissions = SimpleNamespace(administrator=is_admin)
+            member.roles = []
+            inter.user = member
+            return inter
+
+        replies: list[str] = []
+
+        async def capture_reply(_i, content, **_kw):
+            replies.append(content)
+
+        try:
+            # Autocomplete offers "all" plus both scheduled entries
+            ac = await cog.scheduled_clear_autocomplete(make_interaction(111), "")
+            assert ac[0].value == "all"
+            assert {c.value for c in ac} == {"all", str(e1.schedule_id), str(e2.schedule_id)}
+
+            # Filtering by song title matches only that entry
+            ac_filtered = await cog.scheduled_clear_autocomplete(make_interaction(111), "second")
+            assert [c.value for c in ac_filtered] == [str(e2.schedule_id)]
+
+            with patch("cogs.music.reply", side_effect=capture_reply):
+                # Invalid selection rejected
+                await cog.scheduled_clear.callback(cog, make_interaction(111), "not-an-id")
+                assert "Invalid schedule" in replies[-1]
+
+                # Non-requester non-admin cannot clear someone else's schedule or all
+                await cog.scheduled_clear.callback(cog, make_interaction(111), str(e2.schedule_id))
+                assert "Access denied" in replies[-1]
+                await cog.scheduled_clear.callback(cog, make_interaction(111), "all")
+                assert "Access denied" in replies[-1]
+                assert manager.guild_count(100) == 2
+
+                # Requester can clear their own schedule
+                await cog.scheduled_clear.callback(cog, make_interaction(111), f"#{e1.schedule_id}")
+                assert "Cancelled scheduled" in replies[-1]
+                assert manager.guild_count(100) == 1
+
+                # Admin can clear all remaining schedules
+                await cog.scheduled_clear.callback(cog, make_interaction(999, is_admin=True), "all")
+                assert "Cleared **1 scheduled play**" in replies[-1]
+                assert manager.guild_count(100) == 0
+        finally:
+            manager.stop()
+            await manager.wait_closed()
+            registry.stop_background_tasks()
+            await registry.wait_background_tasks()
+
+    asyncio.run(scenario())

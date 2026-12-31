@@ -221,6 +221,15 @@ def schedule_cancelled(schedule_id: int, title: str) -> str:
     return f"Cancelled scheduled **{subj}** • `#{schedule_id}`"
 
 
+def schedules_cleared(count: int) -> str:
+    noun = "play" if count == 1 else "plays"
+    return f"Cleared **{count} scheduled {noun}**"
+
+
+def invalid_schedule_selection() -> str:
+    return "**Invalid schedule** • `Choose one from autocomplete or all`"
+
+
 def schedule_cancel_denied() -> str:
     return "**Access denied** • `Only the requester or DJ can cancel`"
 
