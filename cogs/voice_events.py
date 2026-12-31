@@ -220,6 +220,9 @@ class VoiceEvents(commands.Cog):
     @commands.Cog.listener()
     @guarded
     async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel) -> None:
+        scheduled_play = getattr(self.bot, "scheduled_play", None)
+        if scheduled_play is not None:
+            scheduled_play.cancel_channel(channel.guild.id, channel.id)
         player = self.bot.registry.get(channel.guild.id)
         if player is not None and player.voice_channel_id == channel.id:
             await self.bot.registry.destroy(channel.guild.id, "voice channel deleted")
@@ -229,6 +232,9 @@ class VoiceEvents(commands.Cog):
     async def on_guild_remove(self, guild: discord.Guild) -> None:
         if getattr(guild, "unavailable", False):
             return
+        scheduled_play = getattr(self.bot, "scheduled_play", None)
+        if scheduled_play is not None:
+            scheduled_play.cancel_guild(guild.id)
         await self.bot.registry.on_guild_removed(guild.id)
 
 

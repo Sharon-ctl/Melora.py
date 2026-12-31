@@ -18,6 +18,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from core.queue import QueueItem, extract_user_avatar_url
+from core.scheduled_play import ParsedJoinTime, build_join_time_choices, parse_join_time
 from core.spotify import parse_spotify_url
 from core.storage import StorageError, StorageUnavailable, StoredTrack
 from utils import messages
@@ -322,24 +323,29 @@ class Features(commands.Cog):
         view.add_item(create_card_container(TextDisplay("\n".join(lines))))
         await reply_card(interaction, view, ephemeral=not show_everyone)
 
-    def _voice(self, interaction: discord.Interaction) -> tuple[discord.Member, discord.VoiceChannel | discord.StageChannel]:
+    def _voice(
+        self, interaction: discord.Interaction, *, allow_other_channel: bool = False
+    ) -> tuple[discord.Member, discord.VoiceChannel | discord.StageChannel]:
         member = guild_member(interaction)
         channel = user_voice_channel(interaction)
         if isinstance(channel, discord.StageChannel):
             raise StageUnsupported()
-        player = self.bot.registry.get(interaction.guild_id or 0)
-        if (
-            player
-            and player.voice_channel_id != channel.id
-            and self.bot.backend.voice_connected(interaction.guild_id or 0, player.voice_channel_id)
-        ):
-            raise WrongChannel(channel_id=player.voice_channel_id)
+        if not allow_other_channel:
+            player = self.bot.registry.get(interaction.guild_id or 0)
+            if (
+                player
+                and player.voice_channel_id != channel.id
+                and self.bot.backend.voice_connected(interaction.guild_id or 0, player.voice_channel_id)
+            ):
+                raise WrongChannel(channel_id=player.voice_channel_id)
         check_bot_channel_permissions(interaction, voice_channel=channel)
         return member, channel
 
     @app_commands.command(name="playrandom", description="Play a random track from favorites or bot history")
     @app_commands.describe(
-        source="Choose favorites or your recent history", continuous="Keep playing random tracks after the queue ends"
+        source="Choose favorites or your recent history",
+        continuous="Keep playing random tracks after the queue ends",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
     )
     @app_commands.choices(
         source=[
@@ -349,8 +355,15 @@ class Features(commands.Cog):
     )
     @app_commands.guild_only()
     @music_channel_only()
-    async def playrandom(self, interaction: discord.Interaction, source: str = "history", continuous: bool = True) -> None:
-        member, channel = self._voice(interaction)
+    async def playrandom(
+        self,
+        interaction: discord.Interaction,
+        source: str = "history",
+        continuous: bool = True,
+        join_time: app_commands.Range[str, 1, 32] | None = None,
+    ) -> None:
+        parsed_time = parse_join_time(join_time) if join_time is not None else None
+        member, channel = self._voice(interaction, allow_other_channel=parsed_time is not None)
         await safe_defer(interaction)
         tracks = (
             await self.bot.storage.get_favorites(member.id)
@@ -380,6 +393,28 @@ class Features(commands.Cog):
                 query=stored.uri or f"ytsearch:{stored.artist} - {stored.title}",
                 requester_avatar_url=avatar,
             )
+        if parsed_time is not None:
+            scheduler = getattr(self.bot, "scheduled_play", None)
+            if scheduler is None:
+                raise BotUserError(messages.scheduled_unavailable())
+            entry = scheduler.schedule(
+                guild_id=interaction.guild_id or 0,
+                voice_channel_id=channel.id,
+                text_channel_id=interaction.channel_id or 0,
+                requester_id=member.id,
+                requester_avatar_url=avatar,
+                action="playrandom",
+                items=[item],
+                parsed_time=parsed_time,
+                continuous_random=continuous,
+                random_source=source,
+            )
+            headline = messages.scheduled_play_created(stored.title, entry.label, entry.schedule_id)
+            await interaction.followup.send(
+                f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
         player = await self.bot.registry.get_or_create(interaction.guild_id or 0, channel.id, interaction.channel_id or 0)
         await player.enqueue([item])
         player.set_random_play(continuous, source=source, user_id=member.id)
@@ -388,6 +423,15 @@ class Features(commands.Cog):
             f"Queued random track **{discord.utils.escape_markdown(truncate(stored.title))}**.{suffix}",
             allowed_mentions=discord.AllowedMentions.none(),
         )
+
+    @playrandom.autocomplete("join_time")
+    async def playrandom_join_time_autocomplete(
+        self, interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        try:
+            return build_join_time_choices(current)
+        except Exception:
+            return []
 
     @app_commands.command(name="profile", description="View your music library profile")
     @app_commands.guild_only()
@@ -490,17 +534,25 @@ class Features(commands.Cog):
             "Playlist exported.", file=discord.File(io.BytesIO(data), filename=f"{filename}.mewsic.json"), ephemeral=True
         )
 
-    async def _import(self, interaction: discord.Interaction, file: discord.Attachment, play: bool) -> None:
+    async def _import(
+        self,
+        interaction: discord.Interaction,
+        file: discord.Attachment,
+        play: bool,
+        *,
+        parsed_time: ParsedJoinTime | None = None,
+    ) -> None:
         if file.size > MAX_IMPORT_BYTES:
             await reply(interaction, "Mewsic files must be 5 MB or smaller.", ephemeral=True)
             return
-        voice = self._voice(interaction) if play else None
+        voice = self._voice(interaction, allow_other_channel=parsed_time is not None) if play else None
         await safe_defer(interaction, ephemeral=True)
         unfinished: str | None = None
         try:
             name, tracks = _parse_mewsic(await file.read())
             if voice is not None:
                 member, channel = voice
+                avatar_url = extract_user_avatar_url(member)
                 items = [
                     QueueItem(
                         None,
@@ -514,11 +566,33 @@ class Features(commands.Cog):
                         # DEFAULT_SEARCH_SOURCE is configured in .env (e.g. ytmsearch).
                         uri="",
                         query=(f"{t.artist} - {t.title}" if t.artist else t.title),
-                        requester_avatar_url=extract_user_avatar_url(member),
+                        requester_avatar_url=avatar_url,
                     )
                     for t in tracks
                 ]
                 guild_id = interaction.guild_id or 0
+                if parsed_time is not None:
+                    scheduler = getattr(self.bot, "scheduled_play", None)
+                    if scheduler is None:
+                        raise BotUserError(messages.scheduled_unavailable())
+                    entry = scheduler.schedule(
+                        guild_id=guild_id,
+                        voice_channel_id=channel.id,
+                        text_channel_id=interaction.channel_id or 0,
+                        requester_id=member.id,
+                        requester_avatar_url=avatar_url,
+                        action="mewsic_play",
+                        items=items,
+                        parsed_time=parsed_time,
+                        collection_name=name,
+                    )
+                    headline = messages.scheduled_collection_created(name, len(entry.tracks), entry.label, entry.schedule_id)
+                    await interaction.followup.send(
+                        f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)",
+                        ephemeral=True,
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
+                    return
                 player = await self.bot.registry.get_or_create(guild_id, channel.id, interaction.channel_id or 0)
                 result = await player.enqueue(items)
                 safe_name = discord.utils.escape_markdown(name)
@@ -575,10 +649,26 @@ class Features(commands.Cog):
         await self._import(interaction, file, False)
 
     @mewsic.command(name="play", description="Queue tracks from a Mewsic JSON file")
+    @app_commands.describe(join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)")
     @app_commands.guild_only()
     @music_channel_only()
-    async def mewsic_play(self, interaction: discord.Interaction, file: discord.Attachment) -> None:
-        await self._import(interaction, file, True)
+    async def mewsic_play(
+        self,
+        interaction: discord.Interaction,
+        file: discord.Attachment,
+        join_time: app_commands.Range[str, 1, 32] | None = None,
+    ) -> None:
+        parsed_time = parse_join_time(join_time) if join_time is not None else None
+        await self._import(interaction, file, True, parsed_time=parsed_time)
+
+    @mewsic_play.autocomplete("join_time")
+    async def mewsic_play_join_time_autocomplete(
+        self, interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        try:
+            return build_join_time_choices(current)
+        except Exception:
+            return []
 
     @app_commands.command(name="karaoke", description="Show timed lyrics for the current track")
     @app_commands.guild_only()

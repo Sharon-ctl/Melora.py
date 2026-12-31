@@ -11,6 +11,7 @@ from discord import app_commands
 from cogs.base import PlayerCog
 from core.lavalink_service import URL_RE, LoadOutcome
 from core.queue import QueueItem, extract_user_avatar_url, validate_track
+from core.scheduled_play import ParsedJoinTime, ScheduledPlayManager, build_join_time_choices, parse_join_time
 from core.spotify import parse_spotify_url
 from utils import messages
 from utils.autocomplete import (
@@ -19,11 +20,13 @@ from utils.autocomplete import (
     format_search_choice_name,
 )
 from utils.cache import CooldownTracker, TTLCache
-from utils.checks import check_bot_channel_permissions, guild_member, is_privileged, user_voice_channel
+from utils.checks import check_bot_channel_permissions, guild_member, is_privileged, require_dj, user_voice_channel
 from utils.components_v2 import (
     ActionRow,
     BaseCardView,
     Button,
+    PaginatedPage,
+    PaginatedView,
     TextDisplay,
     create_card_container,
     reply_card,
@@ -60,6 +63,7 @@ class SearchView(BaseCardView):
         guild_id: int,
         voice_channel_id: int,
         text_channel_id: int,
+        parsed_join_time: ParsedJoinTime | None = None,
     ) -> None:
         super().__init__(timeout=60.0, author_id=requester_id, guild_id=guild_id, kind="search")
         self.tracks = tracks
@@ -67,6 +71,7 @@ class SearchView(BaseCardView):
         self.guild_id = guild_id
         self.voice_channel_id = voice_channel_id
         self.text_channel_id = text_channel_id
+        self.parsed_join_time = parsed_join_time
         self.picked = False
 
         lines = ["### Search Results", ""]
@@ -108,10 +113,34 @@ class SearchView(BaseCardView):
             await self.disable_and_stop()
 
             if chosen_track is not None and cog is not None:
-                player = await cog.bot.registry.get_or_create(self.guild_id, self.voice_channel_id, self.text_channel_id)
+                avatar_url = extract_user_avatar_url(interaction.user)
                 item = QueueItem.from_track(
-                    chosen_track, self.author_id or 0, requester_avatar_url=extract_user_avatar_url(interaction.user)
+                    chosen_track, self.author_id or 0, requester_avatar_url=avatar_url
                 )
+                if self.parsed_join_time is not None:
+                    try:
+                        entry = cog._schedule_items(
+                            guild_id=self.guild_id,
+                            voice_channel_id=self.voice_channel_id,
+                            text_channel_id=self.text_channel_id,
+                            requester_id=self.author_id or 0,
+                            requester_avatar_url=avatar_url,
+                            action="play",
+                            items=[item],
+                            parsed_time=self.parsed_join_time,
+                        )
+                    except BotUserError as exc:
+                        await interaction.followup.send(
+                            exc.message, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+                        )
+                        return
+                    confirm = (
+                        f"{messages.scheduled_play_created(item.title, entry.label, entry.schedule_id)}\n"
+                        f"Starts <t:{self.parsed_join_time.unix_ts}:R> (<t:{self.parsed_join_time.unix_ts}:t>)"
+                    )
+                    await interaction.followup.send(confirm, allowed_mentions=discord.AllowedMentions.none())
+                    return
+                player = await cog.bot.registry.get_or_create(self.guild_id, self.voice_channel_id, self.text_channel_id)
                 await player.enqueue([item])
                 cog._record_user_history(self.author_id or 0, [item])
                 await interaction.followup.send(messages.single_track_added(truncate(item.title)))
@@ -216,8 +245,42 @@ class Music(PlayerCog):
             raise TrackTooLong(messages.collection_all_tracks_too_long("playlist"))
         return items, skipped
 
+    def _get_scheduler(self) -> ScheduledPlayManager:
+        scheduler = getattr(self.bot, "scheduled_play", None)
+        if scheduler is None:
+            raise BotUserError(messages.scheduled_unavailable())
+        return scheduler
+
+    def _schedule_items(
+        self,
+        *,
+        guild_id: int,
+        voice_channel_id: int,
+        text_channel_id: int,
+        requester_id: int,
+        requester_avatar_url: str | None,
+        action: str,
+        items: list[QueueItem],
+        parsed_time: ParsedJoinTime,
+        insert_position: int = 1,
+        collection_name: str | None = None,
+    ) -> Any:
+        scheduler = self._get_scheduler()
+        return scheduler.schedule(
+            guild_id=guild_id,
+            voice_channel_id=voice_channel_id,
+            text_channel_id=text_channel_id,
+            requester_id=requester_id,
+            requester_avatar_url=requester_avatar_url,
+            action=action,
+            items=items,
+            parsed_time=parsed_time,
+            insert_position=insert_position,
+            collection_name=collection_name,
+        )
+
     async def _resolve_voice_channel(
-        self, interaction: discord.Interaction
+        self, interaction: discord.Interaction, *, allow_other_channel: bool = False
     ) -> tuple[discord.Member, discord.VoiceChannel | discord.StageChannel]:
         member = guild_member(interaction)
         guild = interaction.guild
@@ -225,28 +288,62 @@ class Music(PlayerCog):
         channel = user_voice_channel(interaction)
         if isinstance(channel, discord.StageChannel):
             raise StageUnsupported()
-        existing = self.bot.registry.get(guild.id)
-        if (
-            existing is not None
-            and existing.voice_channel_id != channel.id
-            and self.bot.backend.voice_connected(guild.id, existing.voice_channel_id)
-        ):
-            raise WrongChannel(channel_id=existing.voice_channel_id)
+        if not allow_other_channel:
+            existing = self.bot.registry.get(guild.id)
+            if (
+                existing is not None
+                and existing.voice_channel_id != channel.id
+                and self.bot.backend.voice_connected(guild.id, existing.voice_channel_id)
+            ):
+                raise WrongChannel(channel_id=existing.voice_channel_id)
         check_bot_channel_permissions(interaction, voice_channel=channel)
         return member, channel
 
     # --------------------------------------------------------------------- play
 
     @app_commands.command(name="play", description="Play a link or search for a song")
-    @app_commands.describe(query="A link or search text")
+    @app_commands.describe(
+        query="A link or search text",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+    )
     @app_commands.guild_only()
-    async def play(self, interaction: discord.Interaction, query: app_commands.Range[str, 1, 200]) -> None:
-        member, channel = await self._resolve_voice_channel(interaction)
+    async def play(
+        self,
+        interaction: discord.Interaction,
+        query: app_commands.Range[str, 1, 200],
+        join_time: app_commands.Range[str, 1, 32] | None = None,
+    ) -> None:
+        parsed_time = parse_join_time(join_time) if join_time is not None else None
+        member, channel = await self._resolve_voice_channel(interaction, allow_other_channel=parsed_time is not None)
         if not await safe_defer(interaction):
             return
 
         guild_id = interaction.guild_id or 0
         avatar_url = extract_user_avatar_url(member)
+
+        if parsed_time is not None:
+            items, _skipped, coll_name, _coll_total = await self._load_query_items(
+                query, member.id, guild_id, requester_avatar_url=avatar_url
+            )
+            entry = self._schedule_items(
+                guild_id=guild_id,
+                voice_channel_id=channel.id,
+                text_channel_id=interaction.channel_id or 0,
+                requester_id=member.id,
+                requester_avatar_url=avatar_url,
+                action="play",
+                items=items,
+                parsed_time=parsed_time,
+                collection_name=coll_name,
+            )
+            if coll_name is not None:
+                headline = messages.scheduled_collection_created(
+                    truncate(coll_name, 50), len(entry.tracks), entry.label, entry.schedule_id
+                )
+            else:
+                headline = messages.scheduled_play_created(items[0].title, entry.label, entry.schedule_id)
+            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)")
+            return
 
         had_player = self.bot.registry.get(guild_id) is not None
         try:
@@ -323,21 +420,42 @@ class Music(PlayerCog):
             await reply(interaction, text)
 
     @app_commands.command(name="insert", description="Insert a song at a given position in the queue")
-    @app_commands.describe(query="A link or search text", position="1-based position in queue (default 1)")
+    @app_commands.describe(
+        query="A link or search text",
+        position="1-based position in queue (default 1)",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+    )
     @app_commands.guild_only()
     async def insert(
         self,
         interaction: discord.Interaction,
         query: app_commands.Range[str, 1, 200],
         position: app_commands.Range[int, 1, 100000] = 1,
+        join_time: app_commands.Range[str, 1, 32] | None = None,
     ) -> None:
-        member, channel = await self._resolve_voice_channel(interaction)
+        parsed_time = parse_join_time(join_time) if join_time is not None else None
+        member, channel = await self._resolve_voice_channel(interaction, allow_other_channel=parsed_time is not None)
         if not await safe_defer(interaction):
             return
 
         guild_id = interaction.guild_id or 0
         avatar_url = extract_user_avatar_url(member)
         items, _, _, _ = await self._load_query_items(query, member.id, guild_id, requester_avatar_url=avatar_url)
+        if parsed_time is not None:
+            entry = self._schedule_items(
+                guild_id=guild_id,
+                voice_channel_id=channel.id,
+                text_channel_id=interaction.channel_id or 0,
+                requester_id=member.id,
+                requester_avatar_url=avatar_url,
+                action="insert",
+                items=[items[0]],
+                parsed_time=parsed_time,
+                insert_position=position,
+            )
+            headline = messages.scheduled_play_created(items[0].title, entry.label, entry.schedule_id)
+            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)")
+            return
         player = await self.bot.registry.get_or_create(guild_id, channel.id, interaction.channel_id or 0)
         pos = await player.insert(items[0], position)
         self._record_user_history(member.id, [items[0]])
@@ -347,16 +465,39 @@ class Music(PlayerCog):
             await reply(interaction, messages.track_inserted(truncate(items[0].title), pos))
 
     @app_commands.command(name="playnext", description="Queue a track to play next")
-    @app_commands.describe(query="A link or search text")
+    @app_commands.describe(
+        query="A link or search text",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+    )
     @app_commands.guild_only()
-    async def playnext(self, interaction: discord.Interaction, query: app_commands.Range[str, 1, 200]) -> None:
-        member, channel = await self._resolve_voice_channel(interaction)
+    async def playnext(
+        self,
+        interaction: discord.Interaction,
+        query: app_commands.Range[str, 1, 200],
+        join_time: app_commands.Range[str, 1, 32] | None = None,
+    ) -> None:
+        parsed_time = parse_join_time(join_time) if join_time is not None else None
+        member, channel = await self._resolve_voice_channel(interaction, allow_other_channel=parsed_time is not None)
         if not await safe_defer(interaction):
             return
 
         guild_id = interaction.guild_id or 0
         avatar_url = extract_user_avatar_url(member)
         items, _, _, _ = await self._load_query_items(query, member.id, guild_id, requester_avatar_url=avatar_url)
+        if parsed_time is not None:
+            entry = self._schedule_items(
+                guild_id=guild_id,
+                voice_channel_id=channel.id,
+                text_channel_id=interaction.channel_id or 0,
+                requester_id=member.id,
+                requester_avatar_url=avatar_url,
+                action="playnext",
+                items=[items[0]],
+                parsed_time=parsed_time,
+            )
+            headline = messages.scheduled_play_created(items[0].title, entry.label, entry.schedule_id)
+            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)")
+            return
         player = await self.bot.registry.get_or_create(guild_id, channel.id, interaction.channel_id or 0)
         pos = await player.insert(items[0], 1)
         self._record_user_history(member.id, [items[0]])
@@ -366,16 +507,39 @@ class Music(PlayerCog):
             await reply(interaction, messages.playing_next(truncate(items[0].title), None, None))
 
     @app_commands.command(name="playinstant", description="Start a track immediately without altering the queue")
-    @app_commands.describe(query="A link or search text")
+    @app_commands.describe(
+        query="A link or search text",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+    )
     @app_commands.guild_only()
-    async def playinstant(self, interaction: discord.Interaction, query: app_commands.Range[str, 1, 200]) -> None:
-        member, channel = await self._resolve_voice_channel(interaction)
+    async def playinstant(
+        self,
+        interaction: discord.Interaction,
+        query: app_commands.Range[str, 1, 200],
+        join_time: app_commands.Range[str, 1, 32] | None = None,
+    ) -> None:
+        parsed_time = parse_join_time(join_time) if join_time is not None else None
+        member, channel = await self._resolve_voice_channel(interaction, allow_other_channel=parsed_time is not None)
         if not await safe_defer(interaction):
             return
 
         guild_id = interaction.guild_id or 0
         avatar_url = extract_user_avatar_url(member)
         items, _, _, _ = await self._load_query_items(query, member.id, guild_id, requester_avatar_url=avatar_url)
+        if parsed_time is not None:
+            entry = self._schedule_items(
+                guild_id=guild_id,
+                voice_channel_id=channel.id,
+                text_channel_id=interaction.channel_id or 0,
+                requester_id=member.id,
+                requester_avatar_url=avatar_url,
+                action="playinstant",
+                items=[items[0]],
+                parsed_time=parsed_time,
+            )
+            headline = messages.scheduled_play_created(items[0].title, entry.label, entry.schedule_id)
+            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)")
+            return
         player = await self.bot.registry.get_or_create(guild_id, channel.id, interaction.channel_id or 0)
         await player.play_instant(items[0])
         self._record_user_history(member.id, [items[0]])
@@ -502,6 +666,148 @@ class Music(PlayerCog):
     async def play_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
         return await self._search_autocomplete(interaction, current)
 
+    @app_commands.command(name="search", description="Search for a track and choose from the top 5 results")
+    @app_commands.describe(
+        query="Search text",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+    )
+    @app_commands.guild_only()
+    async def search(
+        self,
+        interaction: discord.Interaction,
+        query: app_commands.Range[str, 1, 200],
+        join_time: app_commands.Range[str, 1, 32] | None = None,
+    ) -> None:
+        parsed_time = parse_join_time(join_time) if join_time is not None else None
+        member, channel = await self._resolve_voice_channel(interaction, allow_other_channel=parsed_time is not None)
+        if not await safe_defer(interaction):
+            return
+
+        outcome = await self.bot.loader.load(interaction.guild_id or 0, query)
+        tracks = outcome.tracks[:5]
+        if not tracks:
+            raise NoMatches()
+
+        view = SearchView(
+            requester_id=member.id,
+            tracks=tracks,
+            cog=self,
+            guild_id=interaction.guild_id or 0,
+            voice_channel_id=channel.id,
+            text_channel_id=interaction.channel_id or 0,
+            parsed_join_time=parsed_time,
+        )
+        await reply_card(interaction, view)
+
+    @play.autocomplete("join_time")
+    @insert.autocomplete("join_time")
+    @playnext.autocomplete("join_time")
+    @playinstant.autocomplete("join_time")
+    @search.autocomplete("join_time")
+    async def join_time_autocomplete(
+        self, interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        try:
+            return build_join_time_choices(current)
+        except Exception:
+            return []
+
+    scheduled_group = app_commands.Group(name="scheduled", description="View or cancel scheduled voice join plays")
+
+    @scheduled_group.command(name="list", description="List scheduled join-and-play entries for this server")
+    @app_commands.guild_only()
+    async def scheduled_list(self, interaction: discord.Interaction) -> None:
+        guild_id = interaction.guild_id or 0
+        scheduler = self._get_scheduler()
+        entries = scheduler.list_guild(guild_id)
+        if not entries:
+            await reply(interaction, messages.scheduled_list_empty(), ephemeral=True)
+            return
+
+        page_size = 10
+        page_count = max(1, (len(entries) + page_size - 1) // page_size)
+
+        def scheduled_page(page_num: int) -> PaginatedPage:
+            page_num = max(1, min(page_num, page_count))
+            start = (page_num - 1) * page_size
+            slice_entries = entries[start : start + page_size]
+            items = [
+                f"**#{e.schedule_id}** • {messages.escape_subject(e.summary_title, 40)} • "
+                f"<#{e.voice_channel_id}> • <t:{int(round(e.target_epoch))}:t> (<t:{int(round(e.target_epoch))}:R>)"
+                for e in slice_entries
+            ]
+            return PaginatedPage(
+                title=f"**Scheduled Plays** ({len(entries)})",
+                items=items,
+                current_page=page_num,
+                total_pages=page_count,
+                empty_message=messages.scheduled_list_empty(),
+                extra_header="Cancel one with `/scheduled cancel`.",
+            )
+
+        view = PaginatedView(
+            items_provider=scheduled_page,
+            author_id=interaction.user.id,
+            guild_id=guild_id,
+            kind="scheduled",
+        )
+        await view.render(1)
+        await reply_card(interaction, view, ephemeral=True)
+
+    @scheduled_group.command(name="cancel", description="Cancel a scheduled join-and-play entry")
+    @app_commands.describe(schedule_id="ID shown by /scheduled list")
+    @app_commands.guild_only()
+    async def scheduled_cancel(
+        self,
+        interaction: discord.Interaction,
+        schedule_id: app_commands.Range[int, 1, 2_147_483_647],
+    ) -> None:
+        member = guild_member(interaction)
+        guild_id = interaction.guild_id or 0
+        scheduler = self._get_scheduler()
+        target = next((e for e in scheduler.list_guild(guild_id) if e.schedule_id == schedule_id), None)
+        if target is None:
+            await reply(interaction, messages.schedule_not_found(schedule_id), ephemeral=True)
+            return
+        if member.id != target.requester_id and not is_privileged(self.bot, member):
+            player = self.bot.registry.get(guild_id)
+            dj_role_id = getattr(player, "dj_role_id", 0) if player else 0
+            try:
+                if dj_role_id or self.bot.cfg.dj_role_id:
+                    require_dj(self.bot, self.bot.cfg, member, dj_role_id=dj_role_id, dj_only=True)
+                else:
+                    raise BotUserError(messages.schedule_cancel_denied())
+            except BotUserError:
+                await reply(interaction, messages.schedule_cancel_denied(), ephemeral=True)
+                return
+        removed = scheduler.cancel(guild_id, schedule_id)
+        if removed is None:
+            await reply(interaction, messages.schedule_not_found(schedule_id), ephemeral=True)
+            return
+        await reply(interaction, messages.schedule_cancelled(removed.schedule_id, removed.summary_title), ephemeral=True)
+
+    @scheduled_cancel.autocomplete("schedule_id")
+    async def scheduled_cancel_autocomplete(
+        self, interaction: discord.Interaction, current: int | str
+    ) -> list[app_commands.Choice[int]]:
+        try:
+            guild_id = interaction.guild_id or 0
+            scheduler = getattr(self.bot, "scheduled_play", None)
+            if not guild_id or scheduler is None:
+                return []
+            typed = str(current).strip().lower()
+            choices: list[app_commands.Choice[int]] = []
+            for entry in scheduler.list_guild(guild_id):
+                label = f"#{entry.schedule_id} - {entry.summary_title} ({entry.label})"
+                if typed and typed not in str(entry.schedule_id) and typed not in label.lower():
+                    continue
+                choices.append(app_commands.Choice(name=clean(label)[:100], value=entry.schedule_id))
+                if len(choices) >= 25:
+                    break
+            return choices
+        except Exception:
+            return []
+
     # ---------------------------------------------------------- playback control
 
     @app_commands.command(name="pause", description="Pause playback")
@@ -618,29 +924,6 @@ class Music(PlayerCog):
             await reply(interaction, messages.sleep_cancelled())
         else:
             await reply(interaction, messages.sleep_set(minutes))
-
-    @app_commands.command(name="search", description="Search for a track and choose from the top 5 results")
-    @app_commands.describe(query="Search text")
-    @app_commands.guild_only()
-    async def search(self, interaction: discord.Interaction, query: app_commands.Range[str, 1, 200]) -> None:
-        member, channel = await self._resolve_voice_channel(interaction)
-        if not await safe_defer(interaction):
-            return
-
-        outcome = await self.bot.loader.load(interaction.guild_id or 0, query)
-        tracks = outcome.tracks[:5]
-        if not tracks:
-            raise NoMatches()
-
-        view = SearchView(
-            requester_id=member.id,
-            tracks=tracks,
-            cog=self,
-            guild_id=interaction.guild_id or 0,
-            voice_channel_id=channel.id,
-            text_channel_id=interaction.channel_id or 0,
-        )
-        await reply_card(interaction, view)
 
     @search.autocomplete("query")
     async def search_query_autocomplete(

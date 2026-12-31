@@ -191,6 +191,80 @@ def sleep_finished() -> str:
     return "Left **Voice Channel** • `Sleep timer ended`"
 
 
+# ------------------------------------------------------------ Scheduled play
+def invalid_join_time() -> str:
+    return "**Invalid join time** • `Use 8:00 PM, 20:00, or 15m`"
+
+
+def join_time_too_soon(seconds: int) -> str:
+    return f"**Join time too soon** • `Use at least {max(1, seconds)}s`"
+
+
+def join_time_too_far(hours: int) -> str:
+    return f"**Join time too far** • `Maximum is {max(1, hours)}h ahead`"
+
+
+def schedule_guild_limit(limit: int) -> str:
+    return f"**Schedule limit reached** • `Maximum is {limit} per server`"
+
+
+def schedule_global_limit() -> str:
+    return "**Scheduler busy** • `Try again later`"
+
+
+def schedule_not_found(schedule_id: int) -> str:
+    return f"**Schedule not found** • `No scheduled play #{schedule_id}`"
+
+
+def schedule_cancelled(schedule_id: int, title: str) -> str:
+    subj = escape_subject(title, 45) or "Track"
+    return f"Cancelled scheduled **{subj}** • `#{schedule_id}`"
+
+
+def schedule_cancel_denied() -> str:
+    return "**Access denied** • `Only the requester or DJ can cancel`"
+
+
+def scheduled_play_created(title: str, time_label: str, schedule_id: int) -> str:
+    subj = escape_subject(title, 45) or "Track"
+    detail = clean(time_label) or "scheduled time"
+    return f"Scheduled **{subj}** • `{detail} (#{schedule_id})`"
+
+
+def scheduled_collection_created(name: str, count: int, time_label: str, schedule_id: int) -> str:
+    subj = escape_subject(name, 35) or "collection"
+    detail = clean(time_label) or "scheduled time"
+    return f"Scheduled **{count} tracks** from {subj} • `{detail} (#{schedule_id})`"
+
+
+def scheduled_play_started(title: str) -> str:
+    subj = escape_subject(title, 45) or "Track"
+    return f"Starting scheduled **{subj}**"
+
+
+def scheduled_play_failed(title: str) -> str:
+    detail = escape_subject(title, 40) or "Track"
+    return f"**Scheduled play failed** • `{detail}`"
+
+
+def scheduled_channel_missing(title: str) -> str:
+    detail = escape_subject(title, 40) or "Track"
+    return f"**Scheduled channel unavailable** • `{detail}`"
+
+
+def scheduled_channel_busy(title: str, channel_id: int) -> str:
+    subj = escape_subject(title, 40) or "Track"
+    return f"Skipped scheduled **{subj}** in <#{channel_id}> • `Bot busy`"
+
+
+def scheduled_list_empty() -> str:
+    return "**No scheduled plays** • `Add join_time to /play`"
+
+
+def scheduled_unavailable() -> str:
+    return "**Scheduler unavailable** • `Try again in a moment`"
+
+
 def autoplay_toggled(enabled: bool) -> str:
     state = "enabled" if enabled else "disabled"
     return f"Autoplay **{state}**"

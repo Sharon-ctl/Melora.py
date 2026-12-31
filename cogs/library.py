@@ -13,6 +13,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from core.queue import QueueItem, extract_user_avatar_url
+from core.scheduled_play import build_join_time_choices, parse_join_time
 from core.spotify import parse_spotify_url
 from core.storage import StorageError, StorageUnavailable, StoredTrack
 from utils import messages
@@ -95,7 +96,7 @@ class Library(commands.Cog):
             return []
 
     async def _resolve_voice(
-        self, interaction: discord.Interaction
+        self, interaction: discord.Interaction, *, allow_other_channel: bool = False
     ) -> tuple[discord.Member, discord.VoiceChannel | discord.StageChannel]:
         guild = interaction.guild
         if guild is None or not isinstance(interaction.user, discord.Member):
@@ -103,13 +104,14 @@ class Library(commands.Cog):
         channel = user_voice_channel(interaction)
         if isinstance(channel, discord.StageChannel):
             raise StageUnsupported()
-        existing = self.bot.registry.get(guild.id)
-        if (
-            existing is not None
-            and existing.voice_channel_id != channel.id
-            and self.bot.backend.voice_connected(guild.id, existing.voice_channel_id)
-        ):
-            raise WrongChannel(channel_id=existing.voice_channel_id)
+        if not allow_other_channel:
+            existing = self.bot.registry.get(guild.id)
+            if (
+                existing is not None
+                and existing.voice_channel_id != channel.id
+                and self.bot.backend.voice_connected(guild.id, existing.voice_channel_id)
+            ):
+                raise WrongChannel(channel_id=existing.voice_channel_id)
         check_bot_channel_permissions(interaction, voice_channel=channel)
         return interaction.user, channel
 
@@ -192,11 +194,20 @@ class Library(commands.Cog):
             await reply(interaction, _storage_message(exc), ephemeral=True)
 
     @favorites_group.command(name="play", description="Queue and play your favorite tracks")
-    @app_commands.describe(shuffle="Shuffle favorites before queuing")
+    @app_commands.describe(
+        shuffle="Shuffle favorites before queuing",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+    )
     @app_commands.guild_only()
     @music_channel_only()
-    async def favorites_play(self, interaction: discord.Interaction, shuffle: bool = False) -> None:
-        member, channel = await self._resolve_voice(interaction)
+    async def favorites_play(
+        self,
+        interaction: discord.Interaction,
+        shuffle: bool = False,
+        join_time: app_commands.Range[str, 1, 32] | None = None,
+    ) -> None:
+        parsed_time = parse_join_time(join_time) if join_time is not None else None
+        member, channel = await self._resolve_voice(interaction, allow_other_channel=parsed_time is not None)
         if not await safe_defer(interaction):
             return
 
@@ -233,9 +244,37 @@ class Library(commands.Cog):
                     )
                 )
 
+        if parsed_time is not None:
+            scheduler = getattr(self.bot, "scheduled_play", None)
+            if scheduler is None:
+                raise BotUserError(messages.scheduled_unavailable())
+            entry = scheduler.schedule(
+                guild_id=interaction.guild_id or 0,
+                voice_channel_id=channel.id,
+                text_channel_id=interaction.channel_id or 0,
+                requester_id=member.id,
+                requester_avatar_url=avatar_url,
+                action="favorites_play",
+                items=items,
+                parsed_time=parsed_time,
+                collection_name="favorites",
+            )
+            headline = messages.scheduled_collection_created("favorites", len(entry.tracks), entry.label, entry.schedule_id)
+            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)")
+            return
+
         player = await self.bot.registry.get_or_create(interaction.guild_id or 0, channel.id, interaction.channel_id or 0)
         res = await player.enqueue(items)
         await reply(interaction, messages.favorites_queued(res.added, res.skipped))
+
+    @favorites_play.autocomplete("join_time")
+    async def favorites_play_join_time_autocomplete(
+        self, interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        try:
+            return build_join_time_choices(current)
+        except Exception:
+            return []
 
     @favorites_group.command(name="remove", description="Remove a track from your favorites by position")
     @app_commands.describe(position="Position number from /favorites list")
@@ -673,11 +712,22 @@ class Library(commands.Cog):
             return []
 
     @playlist_group.command(name="play", description="Queue and play an entire playlist")
-    @app_commands.describe(name="Playlist name", shuffle="Shuffle playlist before queuing")
+    @app_commands.describe(
+        name="Playlist name",
+        shuffle="Shuffle playlist before queuing",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+    )
     @app_commands.guild_only()
     @music_channel_only()
-    async def playlist_play(self, interaction: discord.Interaction, name: str, shuffle: bool = False) -> None:
-        member, channel = await self._resolve_voice(interaction)
+    async def playlist_play(
+        self,
+        interaction: discord.Interaction,
+        name: str,
+        shuffle: bool = False,
+        join_time: app_commands.Range[str, 1, 32] | None = None,
+    ) -> None:
+        parsed_time = parse_join_time(join_time) if join_time is not None else None
+        member, channel = await self._resolve_voice(interaction, allow_other_channel=parsed_time is not None)
         if not await safe_defer(interaction):
             return
 
@@ -714,9 +764,37 @@ class Library(commands.Cog):
                     )
                 )
 
+        if parsed_time is not None:
+            scheduler = getattr(self.bot, "scheduled_play", None)
+            if scheduler is None:
+                raise BotUserError(messages.scheduled_unavailable())
+            entry = scheduler.schedule(
+                guild_id=interaction.guild_id or 0,
+                voice_channel_id=channel.id,
+                text_channel_id=interaction.channel_id or 0,
+                requester_id=member.id,
+                requester_avatar_url=avatar_url,
+                action="playlist_play",
+                items=items,
+                parsed_time=parsed_time,
+                collection_name=clean_name,
+            )
+            headline = messages.scheduled_collection_created(clean_name, len(entry.tracks), entry.label, entry.schedule_id)
+            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)")
+            return
+
         player = await self.bot.registry.get_or_create(interaction.guild_id or 0, channel.id, interaction.channel_id or 0)
         res = await player.enqueue(items)
         await reply(interaction, messages.playlist_queued(clean_name, res.added, res.skipped))
+
+    @playlist_play.autocomplete("join_time")
+    async def playlist_play_join_time_autocomplete(
+        self, interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        try:
+            return build_join_time_choices(current)
+        except Exception:
+            return []
 
     @playlist_play.autocomplete("name")
     async def playlist_play_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:

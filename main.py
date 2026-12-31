@@ -26,6 +26,7 @@ from core.lavalink_service import LavalinkService
 from core.managed_player import ManagedPlayer
 from core.queue import QueueItem
 from core.registry import PlayerRegistry
+from core.scheduled_play import ScheduledPlayManager
 from core.spotify import SpotifyService, parse_spotify_url
 from core.stats import collect_stats, heartbeat_line
 from core.storage import Storage
@@ -122,6 +123,7 @@ class MusicBot(commands.AutoShardedBot):
         self.loader: LavalinkService
         self.backend: DiscordBackend
         self.registry: PlayerRegistry
+        self.scheduled_play: ScheduledPlayManager
         self.voice_status: Any | None = None
         self._startup_done = False
         self._shutdown_started = False
@@ -155,6 +157,8 @@ class MusicBot(commands.AutoShardedBot):
         self.registry = PlayerRegistry(
             PlayerServices(cfg, self.backend, self.loader, self.storage, voice_status=self.voice_status)
         )
+        self.scheduled_play = ScheduledPlayManager(self)
+        self.scheduled_play.start()
         self.tree.on_error = handle_app_command_error
         self.tree.interaction_check = self._tree_interaction_check
 
@@ -674,6 +678,10 @@ class MusicBot(commands.AutoShardedBot):
             # Status cleanup is best effort and must not make Ctrl+C wait on
             # slow Discord REST responses before we save queues and disconnect.
             await self._step("clear voice statuses", voice_status.clear_all_shutdown(timeout=2.0), deadline=deadline)
+        scheduled_play = getattr(self, "scheduled_play", None)
+        if scheduled_play is not None:
+            scheduled_play.stop()
+            await self._step("stop scheduled plays", scheduled_play.wait_closed(timeout=5.0), deadline=deadline)
         registry = getattr(self, "registry", None)
         if registry is not None:
             registry.stop_background_tasks()

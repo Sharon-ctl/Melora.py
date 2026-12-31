@@ -54,6 +54,8 @@
     "insert": "Playback",
     "playnext": "Playback",
     "playinstant": "Playback",
+    "scheduled list": "Playback",
+    "scheduled cancel": "Playback",
     "pause": "Playback",
     "resume": "Playback",
     "stop": "Playback",
