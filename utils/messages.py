@@ -193,7 +193,7 @@ def sleep_finished() -> str:
 
 # ------------------------------------------------------------ Scheduled play
 def invalid_join_time() -> str:
-    return "**Invalid join time** • `Use 8:00 PM, 20:00, or 15m`"
+    return "**Invalid join time** • `Use 11:45:30, 8:00 PM, or 15m`"
 
 
 def join_time_too_soon(seconds: int) -> str:

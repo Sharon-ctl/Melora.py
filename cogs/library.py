@@ -196,7 +196,7 @@ class Library(commands.Cog):
     @favorites_group.command(name="play", description="Queue and play your favorite tracks")
     @app_commands.describe(
         shuffle="Shuffle favorites before queuing",
-        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 11:45:30, or 15m)",
     )
     @app_commands.guild_only()
     @music_channel_only()
@@ -260,7 +260,7 @@ class Library(commands.Cog):
                 collection_name="favorites",
             )
             headline = messages.scheduled_collection_created("favorites", len(entry.tracks), entry.label, entry.schedule_id)
-            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)")
+            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:T>)")
             return
 
         player = await self.bot.registry.get_or_create(interaction.guild_id or 0, channel.id, interaction.channel_id or 0)
@@ -715,7 +715,7 @@ class Library(commands.Cog):
     @app_commands.describe(
         name="Playlist name",
         shuffle="Shuffle playlist before queuing",
-        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 11:45:30, or 15m)",
     )
     @app_commands.guild_only()
     @music_channel_only()
@@ -780,7 +780,7 @@ class Library(commands.Cog):
                 collection_name=clean_name,
             )
             headline = messages.scheduled_collection_created(clean_name, len(entry.tracks), entry.label, entry.schedule_id)
-            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)")
+            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:T>)")
             return
 
         player = await self.bot.registry.get_or_create(interaction.guild_id or 0, channel.id, interaction.channel_id or 0)

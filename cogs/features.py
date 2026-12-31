@@ -345,7 +345,7 @@ class Features(commands.Cog):
     @app_commands.describe(
         source="Choose favorites or your recent history",
         continuous="Keep playing random tracks after the queue ends",
-        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 11:45:30, or 15m)",
     )
     @app_commands.choices(
         source=[
@@ -411,7 +411,7 @@ class Features(commands.Cog):
             )
             headline = messages.scheduled_play_created(stored.title, entry.label, entry.schedule_id)
             await interaction.followup.send(
-                f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)",
+                f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:T>)",
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             return
@@ -588,7 +588,7 @@ class Features(commands.Cog):
                     )
                     headline = messages.scheduled_collection_created(name, len(entry.tracks), entry.label, entry.schedule_id)
                     await interaction.followup.send(
-                        f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)",
+                        f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:T>)",
                         ephemeral=True,
                         allowed_mentions=discord.AllowedMentions.none(),
                     )
@@ -649,7 +649,7 @@ class Features(commands.Cog):
         await self._import(interaction, file, False)
 
     @mewsic.command(name="play", description="Queue tracks from a Mewsic JSON file")
-    @app_commands.describe(join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)")
+    @app_commands.describe(join_time="Optional time to join and play (e.g. 08:00 AM, 11:45:30, or 15m)")
     @app_commands.guild_only()
     @music_channel_only()
     async def mewsic_play(

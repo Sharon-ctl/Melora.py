@@ -136,7 +136,7 @@ class SearchView(BaseCardView):
                         return
                     confirm = (
                         f"{messages.scheduled_play_created(item.title, entry.label, entry.schedule_id)}\n"
-                        f"Starts <t:{self.parsed_join_time.unix_ts}:R> (<t:{self.parsed_join_time.unix_ts}:t>)"
+                        f"Starts <t:{self.parsed_join_time.unix_ts}:R> (<t:{self.parsed_join_time.unix_ts}:T>)"
                     )
                     await interaction.followup.send(confirm, allowed_mentions=discord.AllowedMentions.none())
                     return
@@ -304,7 +304,7 @@ class Music(PlayerCog):
     @app_commands.command(name="play", description="Play a link or search for a song")
     @app_commands.describe(
         query="A link or search text",
-        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 11:45:30, or 15m)",
     )
     @app_commands.guild_only()
     async def play(
@@ -342,7 +342,7 @@ class Music(PlayerCog):
                 )
             else:
                 headline = messages.scheduled_play_created(items[0].title, entry.label, entry.schedule_id)
-            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)")
+            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:T>)")
             return
 
         had_player = self.bot.registry.get(guild_id) is not None
@@ -423,7 +423,7 @@ class Music(PlayerCog):
     @app_commands.describe(
         query="A link or search text",
         position="1-based position in queue (default 1)",
-        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 11:45:30, or 15m)",
     )
     @app_commands.guild_only()
     async def insert(
@@ -454,7 +454,7 @@ class Music(PlayerCog):
                 insert_position=position,
             )
             headline = messages.scheduled_play_created(items[0].title, entry.label, entry.schedule_id)
-            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)")
+            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:T>)")
             return
         player = await self.bot.registry.get_or_create(guild_id, channel.id, interaction.channel_id or 0)
         pos = await player.insert(items[0], position)
@@ -467,7 +467,7 @@ class Music(PlayerCog):
     @app_commands.command(name="playnext", description="Queue a track to play next")
     @app_commands.describe(
         query="A link or search text",
-        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 11:45:30, or 15m)",
     )
     @app_commands.guild_only()
     async def playnext(
@@ -496,7 +496,7 @@ class Music(PlayerCog):
                 parsed_time=parsed_time,
             )
             headline = messages.scheduled_play_created(items[0].title, entry.label, entry.schedule_id)
-            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)")
+            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:T>)")
             return
         player = await self.bot.registry.get_or_create(guild_id, channel.id, interaction.channel_id or 0)
         pos = await player.insert(items[0], 1)
@@ -509,7 +509,7 @@ class Music(PlayerCog):
     @app_commands.command(name="playinstant", description="Start a track immediately without altering the queue")
     @app_commands.describe(
         query="A link or search text",
-        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 11:45:30, or 15m)",
     )
     @app_commands.guild_only()
     async def playinstant(
@@ -538,7 +538,7 @@ class Music(PlayerCog):
                 parsed_time=parsed_time,
             )
             headline = messages.scheduled_play_created(items[0].title, entry.label, entry.schedule_id)
-            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:t>)")
+            await reply(interaction, f"{headline}\nStarts <t:{parsed_time.unix_ts}:R> (<t:{parsed_time.unix_ts}:T>)")
             return
         player = await self.bot.registry.get_or_create(guild_id, channel.id, interaction.channel_id or 0)
         await player.play_instant(items[0])
@@ -669,7 +669,7 @@ class Music(PlayerCog):
     @app_commands.command(name="search", description="Search for a track and choose from the top 5 results")
     @app_commands.describe(
         query="Search text",
-        join_time="Optional time to join and play (e.g. 08:00 AM, 08:00 PM, 20:00, or 15m)",
+        join_time="Optional time to join and play (e.g. 08:00 AM, 11:45:30, or 15m)",
     )
     @app_commands.guild_only()
     async def search(
@@ -725,22 +725,23 @@ class Music(PlayerCog):
             return
 
         page_size = 10
-        page_count = max(1, (len(entries) + page_size - 1) // page_size)
 
         def scheduled_page(page_num: int) -> PaginatedPage:
-            page_num = max(1, min(page_num, page_count))
+            live_entries = scheduler.list_guild(guild_id)
+            total_pages = max(1, (len(live_entries) + page_size - 1) // page_size)
+            page_num = max(1, min(page_num, total_pages))
             start = (page_num - 1) * page_size
-            slice_entries = entries[start : start + page_size]
+            slice_entries = live_entries[start : start + page_size]
             items = [
                 f"**#{e.schedule_id}** • {messages.escape_subject(e.summary_title, 40)} • "
-                f"<#{e.voice_channel_id}> • <t:{int(round(e.target_epoch))}:t> (<t:{int(round(e.target_epoch))}:R>)"
+                f"<#{e.voice_channel_id}> • <t:{int(round(e.target_epoch))}:T> (<t:{int(round(e.target_epoch))}:R>)"
                 for e in slice_entries
             ]
             return PaginatedPage(
-                title=f"**Scheduled Plays** ({len(entries)})",
+                title=f"**Scheduled Plays** ({len(live_entries)})",
                 items=items,
                 current_page=page_num,
-                total_pages=page_count,
+                total_pages=total_pages,
                 empty_message=messages.scheduled_list_empty(),
                 extra_header="Cancel one with `/scheduled cancel`.",
             )
@@ -772,6 +773,14 @@ class Music(PlayerCog):
         if member.id != target.requester_id and not is_privileged(self.bot, member):
             player = self.bot.registry.get(guild_id)
             dj_role_id = getattr(player, "dj_role_id", 0) if player else 0
+            if not dj_role_id:
+                storage = getattr(self.bot, "storage", None)
+                if storage is not None:
+                    try:
+                        settings = await storage.get_guild_settings(guild_id)
+                        dj_role_id = getattr(settings, "dj_role_id", 0)
+                    except Exception as exc:
+                        log.debug("guild=%s failed loading DJ role for cancel: %s", guild_id, type(exc).__name__)
             try:
                 if dj_role_id or self.bot.cfg.dj_role_id:
                     require_dj(self.bot, self.bot.cfg, member, dj_role_id=dj_role_id, dj_only=True)

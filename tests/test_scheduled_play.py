@@ -104,6 +104,24 @@ def test_parse_join_time_24h_and_relative():
 
     rel_s = parse_join_time("30s", now=now)
     assert rel_s.delay_seconds == pytest.approx(30.0, abs=0.1)
+    assert rel_s.label == "10:00:30 AM"
+
+    # Seconds-precision 24h and 12h clock times
+    with_secs_24 = parse_join_time("11:45:30", now=now)
+    assert with_secs_24.label == "11:45:30 AM"
+    assert with_secs_24.delay_seconds == pytest.approx(3600 + 45 * 60 + 30, abs=1.0)
+
+    with_secs_12 = parse_join_time("11:45:30 pm", now=now)
+    assert with_secs_12.label == "11:45:30 PM"
+    assert with_secs_12.delay_seconds == pytest.approx(13 * 3600 + 45 * 60 + 30, abs=1.0)
+
+    with_secs_late = parse_join_time("23:59:59", now=now)
+    assert with_secs_late.label == "11:59:59 PM"
+
+    # Only 2 seconds away fires today rather than rolling to tomorrow
+    now_close = datetime(2026, 12, 31, 11, 45, 28, tzinfo=UTC)
+    close_target = parse_join_time("11:45:30", now=now_close)
+    assert close_target.delay_seconds == pytest.approx(2.0, abs=0.5)
 
 
 @pytest.mark.parametrize(
@@ -115,6 +133,10 @@ def test_parse_join_time_24h_and_relative():
         "13:00 PM",
         "0:00 AM",
         "12:60 PM",
+        "11:45:60",
+        "11:60:30",
+        "11:45:5",
+        "24:00:00",
         "tomorrow",
         "0s",
         "0m",
@@ -134,17 +156,25 @@ def test_autocomplete_choices_ascii_and_bounded():
     now = datetime(2026, 12, 31, 10, 10, 0, tzinfo=UTC)
 
     default_choices = build_join_time_choices("", now=now)
-    assert 1 <= len(default_choices) <= 25
+    assert len(default_choices) == 6
     assert all(all(ord(ch) < 128 for ch in c.name) for c in default_choices)
 
     eight_choices = build_join_time_choices("08:00", now=now)
     values = [c.value for c in eight_choices]
     assert "08:00 AM" in values
     assert "08:00 PM" in values
-    assert len(eight_choices) <= 25
+    assert len(eight_choices) == 2
 
-    custom_choices = build_join_time_choices("8:17 pm", now=now)
-    assert custom_choices[0].value == "08:17 PM"
+    secs_choices = build_join_time_choices("11:45:30", now=now)
+    secs_values = [c.value for c in secs_choices]
+    assert secs_values == ["11:45:30 AM", "11:45:30 PM"]
+
+    hour_choices = build_join_time_choices("8", now=now)
+    assert len(hour_choices) <= 8
+
+    custom_choices = build_join_time_choices("8:17:45 pm", now=now)
+    assert custom_choices[0].value == "08:17:45 PM"
+    assert len(custom_choices) <= 8
 
 
 # ------------------------------------------------------- manager & cleanup tests

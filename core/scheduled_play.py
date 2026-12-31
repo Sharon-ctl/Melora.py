@@ -30,15 +30,16 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MIN_SCHEDULE_DELAY_SECONDS = 5.0
+MIN_SCHEDULE_DELAY_SECONDS = 1.0
 MAX_SCHEDULE_DELAY_SECONDS = 24 * 3600.0
 MAX_SCHEDULES_PER_GUILD = 10
 MAX_TOTAL_SCHEDULES = 500
 MAX_EXECUTION_CONCURRENCY = 16
 MAX_TRACKS_PER_SCHEDULE = 250
+MAX_AUTOCOMPLETE_CHOICES = 8
 
-_CLOCK_12H_RE = re.compile(r"^\s*(0?[1-9]|1[0-2])(?::([0-5]\d))?\s*(am|pm)\s*$", re.IGNORECASE)
-_CLOCK_24H_RE = re.compile(r"^\s*([01]?\d|2[0-3]):([0-5]\d)\s*$")
+_CLOCK_12H_RE = re.compile(r"^\s*(0?[1-9]|1[0-2])(?::([0-5]\d)(?::([0-5]\d))?)?\s*(am|pm)\s*$", re.IGNORECASE)
+_CLOCK_24H_RE = re.compile(r"^\s*([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\s*$")
 _REL_PREFIX_RE = re.compile(r"^\s*(?:in\s+)?", re.IGNORECASE)
 _REL_TOKEN_RE = re.compile(r"(\d+)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)", re.IGNORECASE)
 _REL_FULL_RE = re.compile(
@@ -48,11 +49,9 @@ _REL_FULL_RE = re.compile(
 
 _QUICK_RELATIVE_CHOICES: tuple[tuple[str, str], ...] = (
     ("in 5m", "in 5m"),
-    ("in 10m", "in 10m"),
     ("in 15m", "in 15m"),
     ("in 30m", "in 30m"),
     ("in 1h", "in 1h"),
-    ("in 2h", "in 2h"),
 )
 
 
@@ -168,11 +167,13 @@ def _format_delay_short(seconds: float) -> str:
     return f"{secs}s"
 
 
-def _format_12h(hour_24: int, minute: int) -> str:
+def _format_12h(hour_24: int, minute: int, second: int = 0) -> str:
     period = "AM" if hour_24 < 12 else "PM"
     hour_12 = hour_24 % 12
     if hour_12 == 0:
         hour_12 = 12
+    if second:
+        return f"{hour_12:02d}:{minute:02d}:{second:02d} {period}"
     return f"{hour_12:02d}:{minute:02d} {period}"
 
 
@@ -182,17 +183,17 @@ def _now_local(now: datetime | None = None) -> datetime:
     return datetime.now().astimezone()
 
 
-def _next_clock_occurrence(hour_24: int, minute: int, now: datetime) -> datetime:
-    candidate = now.replace(hour=hour_24, minute=minute, second=0, microsecond=0)
+def _next_clock_occurrence(hour_24: int, minute: int, second: int, now: datetime) -> datetime:
+    candidate = now.replace(hour=hour_24, minute=minute, second=second, microsecond=0)
     if (candidate - now).total_seconds() < MIN_SCHEDULE_DELAY_SECONDS:
         candidate = candidate + timedelta(days=1)
     return candidate
 
 
 def parse_join_time(raw: str, *, now: datetime | None = None) -> ParsedJoinTime:
-    """Parse a user-supplied join time (12h clock, 24h clock, or relative delay).
+    """Parse a user-supplied join time (12h clock, 24h clock with optional seconds, or relative delay).
 
-    Accepted examples: '08:00 AM', '8:30 pm', '8pm', '20:00', '15m', 'in 1h 30m'.
+    Accepted examples: '08:00 AM', '11:45:30 PM', '8pm', '11:45:30', '20:00', '15m', '1m 30s'.
     Always bounded between MIN_SCHEDULE_DELAY_SECONDS and MAX_SCHEDULE_DELAY_SECONDS.
     """
     text = clean(raw)
@@ -205,33 +206,35 @@ def parse_join_time(raw: str, *, now: datetime | None = None) -> ParsedJoinTime:
     if match_12:
         hour = int(match_12.group(1))
         minute = int(match_12.group(2) or "0")
-        period = match_12.group(3).upper()
+        second = int(match_12.group(3) or "0")
+        period = match_12.group(4).upper()
         if period == "AM":
             hour_24 = 0 if hour == 12 else hour
         else:
             hour_24 = 12 if hour == 12 else hour + 12
-        target_dt = _next_clock_occurrence(hour_24, minute, local_now)
+        target_dt = _next_clock_occurrence(hour_24, minute, second, local_now)
         delay = (target_dt - local_now).total_seconds()
         if delay > MAX_SCHEDULE_DELAY_SECONDS + 3600.0:
             raise BotUserError(messages.join_time_too_far(int(MAX_SCHEDULE_DELAY_SECONDS // 3600)))
         return ParsedJoinTime(
             target_epoch=target_dt.timestamp(),
             delay_seconds=delay,
-            label=_format_12h(hour_24, minute),
+            label=_format_12h(hour_24, minute, second),
         )
 
     match_24 = _CLOCK_24H_RE.match(text)
     if match_24:
         hour_24 = int(match_24.group(1))
         minute = int(match_24.group(2))
-        target_dt = _next_clock_occurrence(hour_24, minute, local_now)
+        second = int(match_24.group(3) or "0")
+        target_dt = _next_clock_occurrence(hour_24, minute, second, local_now)
         delay = (target_dt - local_now).total_seconds()
         if delay > MAX_SCHEDULE_DELAY_SECONDS + 3600.0:
             raise BotUserError(messages.join_time_too_far(int(MAX_SCHEDULE_DELAY_SECONDS // 3600)))
         return ParsedJoinTime(
             target_epoch=target_dt.timestamp(),
             delay_seconds=delay,
-            label=_format_12h(hour_24, minute),
+            label=_format_12h(hour_24, minute, second),
         )
 
     if _REL_FULL_RE.match(text):
@@ -254,86 +257,95 @@ def parse_join_time(raw: str, *, now: datetime | None = None) -> ParsedJoinTime:
         return ParsedJoinTime(
             target_epoch=target_dt.timestamp(),
             delay_seconds=float(total_seconds),
-            label=_format_12h(target_dt.hour, target_dt.minute),
+            label=_format_12h(target_dt.hour, target_dt.minute, target_dt.second),
         )
 
     raise BotUserError(messages.invalid_join_time())
 
 
 def build_join_time_choices(current: str, *, now: datetime | None = None) -> list[app_commands.Choice[str]]:
-    """Build up to 25 ASCII autocomplete choices for the optional join_time parameter."""
+    """Build a short, minimal list (up to 8) of ASCII autocomplete choices for join_time."""
     local_now = _now_local(now)
     typed = clean(current).lower()
     choices: list[app_commands.Choice[str]] = []
     seen_values: set[str] = set()
 
     def _add(name: str, value: str) -> None:
-        if len(choices) >= 25 or value in seen_values:
+        if len(choices) >= MAX_AUTOCOMPLETE_CHOICES or value in seen_values:
             return
         seen_values.add(value)
         choices.append(app_commands.Choice(name=clean(name)[:100], value=value[:32]))
 
-    # If the user already typed a valid custom time, offer it first.
-    if typed:
-        try:
-            parsed = parse_join_time(typed, now=local_now)
-            rel = _format_delay_short(parsed.delay_seconds)
-            _add(f"{parsed.label} (in {rel})", parsed.label)
-        except BotUserError:
-            log.debug("Autocomplete join_time partial input ignored")
+    # Empty input: 4 quick relative delays + 2 upcoming half-hour times (6 total).
+    if not typed:
+        for label, val in _QUICK_RELATIVE_CHOICES:
+            _add(label, val)
+        base_minute = ((local_now.minute // 30) + 1) * 30
+        if base_minute >= 60:
+            slot = local_now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        else:
+            slot = local_now.replace(minute=base_minute, second=0, microsecond=0)
+        for _ in range(2):
+            label = _format_12h(slot.hour, slot.minute)
+            _add(label, label)
+            slot += timedelta(minutes=30)
+        return choices
 
-    # If user typed a bare hour like "8" or "08" or "8:00", highlight AM/PM pairs immediately.
-    hour_match = re.match(r"^(0?\d|1\d|2[0-3])(?::([0-5]?\d?))?$", typed)
-    if hour_match:
-        h_raw = int(hour_match.group(1))
-        m_raw = hour_match.group(2)
+    # Exact valid time typed by the user goes first.
+    try:
+        parsed = parse_join_time(typed, now=local_now)
+        _add(parsed.label, parsed.label)
+    except BotUserError:
+        log.debug("Autocomplete join_time partial input ignored")
+
+    # Partial clock input: HH, HH:MM, or HH:MM:SS.
+    hms_match = re.match(r"^(0?\d|1\d|2[0-3])(?::([0-5]?\d?)(?::([0-5]?\d?))?)?$", typed)
+    if hms_match:
+        h_raw = int(hms_match.group(1))
+        m_raw = hms_match.group(2)
+        s_raw = hms_match.group(3)
+        sec = int(s_raw) if (s_raw and len(s_raw) == 2) else 0
         if 1 <= h_raw <= 12:
             if m_raw and len(m_raw) == 2:
                 minutes_list = [int(m_raw)]
             elif m_raw and len(m_raw) == 1:
-                base_m = int(m_raw) * 10
-                minutes_list = [m for m in (0, 15, 30, 45) if m // 10 == base_m // 10] or [base_m]
+                minutes_list = [int(m_raw) * 10]
             else:
-                minutes_list = [0, 15, 30, 45]
+                minutes_list = [0, 30]
             for minute in minutes_list:
                 for period in ("AM", "PM"):
                     h24 = (0 if h_raw == 12 else h_raw) if period == "AM" else (12 if h_raw == 12 else h_raw + 12)
-                    label = _format_12h(h24, minute)
-                    target = _next_clock_occurrence(h24, minute, local_now)
-                    rel = _format_delay_short((target - local_now).total_seconds())
-                    _add(f"{label} (in {rel})", label)
-        elif 13 <= h_raw <= 23:
+                    label = _format_12h(h24, minute, sec)
+                    _add(label, label)
+            return choices[:MAX_AUTOCOMPLETE_CHOICES]
+        if h_raw == 0:
             minute = int(m_raw) if (m_raw and len(m_raw) == 2) else 0
-            label = _format_12h(h_raw, minute)
-            target = _next_clock_occurrence(h_raw, minute, local_now)
-            rel = _format_delay_short((target - local_now).total_seconds())
-            _add(f"{h_raw:02d}:{minute:02d} / {label} (in {rel})", label)
+            label = _format_12h(0, minute, sec)
+            _add(label, label)
+            return choices[:MAX_AUTOCOMPLETE_CHOICES]
+        if 13 <= h_raw <= 23:
+            minute = int(m_raw) if (m_raw and len(m_raw) == 2) else 0
+            label = _format_12h(h_raw, minute, sec)
+            _add(label, label)
+            return choices[:MAX_AUTOCOMPLETE_CHOICES]
 
-    # Quick relative options.
+    # Matching quick relative options.
     for label, val in _QUICK_RELATIVE_CHOICES:
-        if not typed or typed in label.lower() or typed in val.lower():
+        if typed in label.lower() or typed in val.lower():
             _add(label, val)
 
-    # Upcoming half-hour slots across the next 12-24 hours.
-    base_minute = ((local_now.minute // 30) + 1) * 30
-    if base_minute >= 60:
-        slot = local_now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
-    else:
-        slot = local_now.replace(minute=base_minute, second=0, microsecond=0)
-
-    for _ in range(48):
-        if len(choices) >= 25:
+    # Matching upcoming hourly slots (kept compact).
+    slot = local_now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    for _ in range(24):
+        if len(choices) >= MAX_AUTOCOMPLETE_CHOICES:
             break
         label = _format_12h(slot.hour, slot.minute)
-        delay_s = (slot - local_now).total_seconds()
-        if MIN_SCHEDULE_DELAY_SECONDS <= delay_s <= MAX_SCHEDULE_DELAY_SECONDS:
-            alt_24 = f"{slot.hour:02d}:{slot.minute:02d}"
-            if not typed or typed in label.lower() or typed in alt_24:
-                rel = _format_delay_short(delay_s)
-                _add(f"{label} (in {rel})", label)
-        slot += timedelta(minutes=30)
+        alt_24 = f"{slot.hour:02d}:{slot.minute:02d}"
+        if typed in label.lower() or typed in alt_24:
+            _add(label, label)
+        slot += timedelta(hours=1)
 
-    return choices[:25]
+    return choices[:MAX_AUTOCOMPLETE_CHOICES]
 
 
 class ScheduledPlayManager:
